@@ -1,10 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useViewport } from '../../../hooks/useViewport';
 import { formatApiError } from '../../../lib/apiClient';
 import { typeLabel } from '../../../lib/format';
-import { createProperty } from '../../../services/properties';
+import { imageFileError } from '../../../lib/uploads';
+import { createProperty, uploadPropertyMedia } from '../../../services/properties';
 import { PropertyMap } from '../../../components/maps/PropertyMap';
 import { forwardGeocode } from '../../../services/geo/geoService';
 import { toast } from '../../../store/uiStore';
@@ -26,7 +27,17 @@ interface FieldDef {
   full?: boolean;
 }
 
-const URL_KEYS = ['photo1', 'video', 'droneImg', 'droneVid', 'tour', 'floor'];
+const URL_KEYS = ['video', 'droneVid', 'tour'];
+
+function LocalPreview({ file }: { file: File }) {
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    const next = URL.createObjectURL(file);
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
+  }, [file]);
+  return url ? <img src={url} alt="" /> : null;
+}
 const STATE_OF: Record<string, string> = { Chennai: 'Tamil Nadu', Bengaluru: 'Karnataka' };
 const NUMERIC = /(Area|Count|Floors?|Number of|Bedrooms|Bathrooms|Slots|Width|Height|Washrooms|\(₹\)|%|months|km|acres|weeks|Plots in Layout)/;
 
@@ -41,6 +52,10 @@ export function AddProperty() {
   const [formError, setFormError] = useState('');
   const [amen, setAmen] = useState<Record<string, boolean>>({});
   const [saving, setSaving] = useState<'' | 'draft' | 'publish'>('');
+  const [photos, setPhotos] = useState<File[]>([]);
+  const [droneImage, setDroneImage] = useState<File | null>(null);
+  const [floorPlan, setFloorPlan] = useState<File | null>(null);
+  const [mediaError, setMediaError] = useState('');
 
   const v = (k: string) => String(form[k] ?? '');
   const set = (k: string, val: string | boolean) => {
@@ -86,14 +101,11 @@ export function AddProperty() {
     { title: 'Section 4: Amenities', fields: [], chips: true },
     {
       title: 'Section 5: Media & Virtual Tour',
-      note: 'Optional for all types; recommended for NRI properties.',
+      note: 'Photos, the drone still, and the floor plan are uploaded as image files. Video and 3D tour stay as links.',
       fields: [
-        { k: 'photo1', label: 'Photo URL', placeholder: 'https://…', full: true },
         { k: 'video', label: 'Video Walkthrough URL', placeholder: 'https://…' },
-        { k: 'droneImg', label: 'Aerial / Drone Image URL', placeholder: 'https://…' },
         { k: 'droneVid', label: 'Aerial / Drone Video URL', placeholder: 'https://…' },
-        { k: 'tour', label: '3D / VR Tour URL', placeholder: 'https://my.matterport.com/show/?m=...' },
-        { k: 'floor', label: 'Floor Plan URL', placeholder: 'https://…' },
+        { k: 'tour', label: '3D / VR Tour URL', placeholder: 'https://my.matterport.com/show/?m=...', full: true },
       ],
     },
     {
@@ -124,7 +136,8 @@ export function AddProperty() {
     if (!asDraft && !v('locality').trim()) e.locality = 'Locality is required';
     if (!asDraft && !v('city')) e.city = 'City is required';
     if (!asDraft && !/^\d{6}$/.test(v('pincode'))) e.pincode = 'A 6-digit pincode is required to publish';
-    if (!asDraft && !v('photo1').trim()) e.photo1 = 'A cover photo URL is required to publish';
+    if (!asDraft && photos.length === 0) setMediaError('Upload at least one photo before publishing.');
+    else setMediaError('');
     if (type === 'plot' && !asDraft && !v('spec.plotArea').trim()) e['spec.plotArea'] = 'Plot area (sqft) is required for plots.';
     if (form.upcoming && !v('launch')) e.launch = 'Launch date is required for upcoming properties';
     if (v('pincode') && !/^\d{6}$/.test(v('pincode'))) e.pincode = 'Pincode must be 6 digits';
@@ -134,7 +147,7 @@ export function AddProperty() {
       if (v(k) && !/^https:\/\//.test(v(k))) e[k] = 'URL must start with https://';
     });
     const fe = form.featured && form.upcoming ? 'Cannot be featured AND upcoming — pick one before saving.' : '';
-    if (Object.keys(e).length || fe) {
+    if (Object.keys(e).length || fe || (!asDraft && photos.length === 0)) {
       setErrors(e);
       setFormError(fe || 'Please fix the highlighted fields.');
       return;
@@ -156,15 +169,9 @@ export function AddProperty() {
 
     const city = v('city');
     const media: Record<string, unknown> = {};
-    if (v('photo1')) {
-      media.photos = [v('photo1')];
-      media.coverPhoto = v('photo1');
-    }
     if (v('video')) media.videoUrl = v('video');
-    if (v('droneImg')) media.droneImageUrl = v('droneImg');
     if (v('droneVid')) media.droneVideoUrl = v('droneVid');
     if (v('tour')) media.tour3dUrl = v('tour');
-    if (v('floor')) media.floorPlanUrl = v('floor');
 
     const st = v('status');
     const body: PropertyPayload & { title: string; type: string; price: number } = {
@@ -195,11 +202,27 @@ export function AddProperty() {
     setSaving(asDraft ? 'draft' : 'publish');
     try {
       const created = await createProperty(body);
+      const uploads: Array<Promise<unknown>> = [];
+      if (photos.length) uploads.push(uploadPropertyMedia(created.id, photos, 'photo'));
+      if (droneImage) uploads.push(uploadPropertyMedia(created.id, [droneImage], 'drone_image'));
+      if (floorPlan) uploads.push(uploadPropertyMedia(created.id, [floorPlan], 'floor_plan'));
+      if (uploads.length) {
+        const results = await Promise.allSettled(uploads);
+        const failed = results.find((r) => r.status === 'rejected');
+        if (failed && failed.status === 'rejected') {
+          toast('Property saved, but an image upload failed: ' + formatApiError(failed.reason));
+        }
+      }
       void qc.invalidateQueries({ queryKey: ['properties'] });
       void qc.invalidateQueries({ queryKey: ['overview'] });
+      void qc.invalidateQueries({ queryKey: ['property', created.id] });
       setForm({});
       setErrors({});
       setFormError('');
+      setPhotos([]);
+      setDroneImage(null);
+      setFloorPlan(null);
+      setMediaError('');
       setType('');
       setAmen({});
       toast(asDraft ? '💾 Saved as draft — ⚠️ Draft — not visible on app' : '✅ Property published');
@@ -209,6 +232,17 @@ export function AddProperty() {
     } finally {
       setSaving('');
     }
+  };
+
+  const takeImages = (list: FileList | null, apply: (files: File[]) => void) => {
+    const files = Array.from(list || []);
+    const bad = files.map(imageFileError).find(Boolean);
+    if (bad) {
+      setMediaError(bad);
+      return;
+    }
+    setMediaError('');
+    apply(files);
   };
 
   const renderField = (f: FieldDef) => {
@@ -249,7 +283,7 @@ export function AddProperty() {
       <div className={styles.panel}>
         <p className={styles.panelTitle} style={{ marginBottom: 12 }}>Property type</p>
         <div className={styles.typeGrid}>
-          {FILTER_TYPES.filter(([k]) => k !== 'villa').map(([k, label]) => (
+          {FILTER_TYPES.map(([k, label]) => (
             <button
               key={k}
               type="button"
@@ -285,6 +319,38 @@ export function AddProperty() {
               <p className={styles.panelTitle}>{sec.title}</p>
               {sec.note && <p className={styles.panelNote}>{sec.note}</p>}
               {sec.empty && <p style={{ marginTop: 12, fontSize: 14, color: '#64748b' }}>No additional specification fields for this type.</p>}
+              {sec.title.startsWith('Section 5') && (
+                <div className={styles.mediaPick}>
+                  <label className={styles.fileBtn}>
+                    Upload photos
+                    <input type="file" accept="image/jpeg,image/png,image/webp" multiple hidden onChange={(e) => { takeImages(e.target.files, (files) => setPhotos((cur) => [...cur, ...files].slice(0, 20))); e.target.value = ''; }} />
+                  </label>
+                  {photos.length > 0 && (
+                    <div className={styles.photoGrid}>
+                      {photos.map((file, i) => (
+                        <div key={file.name + file.size + i} className={styles.photoTile}>
+                          <LocalPreview file={file} />
+                          <div className={styles.photoActions}>
+                            {i > 0 && <button type="button" onClick={() => setPhotos((cur) => [cur[i]!, ...cur.filter((_, n) => n !== i)])}>Cover</button>}
+                            <button type="button" onClick={() => setPhotos((cur) => cur.filter((_, n) => n !== i))}>Remove</button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <label className={styles.fileBtn}>
+                    {droneImage ? 'Replace drone image' : 'Upload drone image'}
+                    <input type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(e) => { takeImages(e.target.files, (files) => files[0] && setDroneImage(files[0])); e.target.value = ''; }} />
+                  </label>
+                  {droneImage && <p className={styles.panelNote}>{droneImage.name} <button type="button" onClick={() => setDroneImage(null)}>Remove</button></p>}
+                  <label className={styles.fileBtn}>
+                    {floorPlan ? 'Replace floor plan' : 'Upload floor plan'}
+                    <input type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(e) => { takeImages(e.target.files, (files) => files[0] && setFloorPlan(files[0])); e.target.value = ''; }} />
+                  </label>
+                  {floorPlan && <p className={styles.panelNote}>{floorPlan.name} <button type="button" onClick={() => setFloorPlan(null)}>Remove</button></p>}
+                  {mediaError && <span className={styles.fieldErr}>{mediaError}</span>}
+                </div>
+              )}
               {sec.fields.length > 0 && (
                 <div className={styles.fieldGrid} style={{ gridTemplateColumns: vw >= 768 ? 'repeat(2, minmax(0, 1fr))' : 'minmax(0, 1fr)' }}>
                   {sec.fields.map(renderField)}

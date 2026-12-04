@@ -27,6 +27,7 @@
 .sub { font-size: 12px; line-height: 16px; color: var(--color-muted); }
 .badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .badge { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; border-radius: 9999px; padding: 2px 8px; font-size: 12px; line-height: 16px; font-weight: 500; }
+.badgeWrap { max-width: 160px; white-space: normal; border-radius: 6px; text-align: left; line-height: 1.375; }
 .progress { display: flex; align-items: center; gap: 8px; }
 .bar { width: 88px; height: 6px; overflow: hidden; border-radius: 9999px; background: #f1f5f9; }
 .barFill { height: 100%; border-radius: 9999px; }

@@ -19,14 +19,18 @@ import { useWorkflowSections } from '../../../hooks/useWorkflowSections';
 import { callPhone } from '../../../lib/contact';
 import { acqStage, badge, date, price, relativeLong, shortId, statusLabel, todayIso, typeLabel } from '../../../lib/format';
 import { arr, asRaw, num, str, type Raw } from '../../../lib/raw';
+import { imageFileError, uploadPublicImage } from '../../../lib/uploads';
+import { formatApiError } from '../../../lib/apiClient';
+import mediaStyles from '../../properties/components/Properties.module.css';
 import { convertAcquisitionToProperty, getAcquisition, updateAcquisition, updateAcquisitionSection, updateAcquisitionStage, type AcquisitionSection } from '../../../services/acquisitions';
 import { updateProperty, updatePropertyStatus } from '../../../services/properties';
 import { sendPush, uploadProof } from '../../../services/workflow';
 import { askConfirm, openCompose, toast } from '../../../store/uiStore';
 import type { SectionSpec } from '../../../types/detail';
 
-const FLOW = ACQ_STAGES.slice(0, 7).map(([value, label]) => ({ value, label }));
 const TAB: Record<string, string> = { pending_review: 'pending', site_inspection: 'inspection', valuation: 'valuation', negotiation: 'negotiation', token_to_seller: 'token', documentation: 'documentation', seller_payout: 'payout', acquired: 'acquired', rejected: 'rejected', on_hold: 'on-hold' };
+/** Step tracker: each step links to its pipeline tab. */
+const FLOW = ACQ_STAGES.slice(0, 7).map(([value, label]) => ({ value, label, path: '/admin/acquisition/' + TAB[value] }));
 const REVIEW = ['Photos reviewed', 'Price is reasonable for locality', 'Ownership documents present', 'Seller identity verified', 'Location verified on map'];
 const PREACQ = ['All documents verified', 'Payment proof uploaded', 'Seller confirmation received', 'Legal clearance confirmed', 'Property handover scheduled'];
 const ADV_CHECKS = ['Registration Records verified', 'Revenue Records verified', 'Approvals & Planning verified', 'Tax & Utility Records verified', 'Loan & Encumbrance verified', 'Court Records verified', 'Government Acquisition Records verified', 'Ownership type documents verified'];
@@ -45,6 +49,7 @@ export function AcquisitionDetailPage() {
   const f = useFormFields();
   const modal = useFormModal();
   const [stageBanner, setStageBanner] = useState<string | null>(null);
+  const [sitePhotos, setSitePhotos] = useState<File[]>([]);
   const q = useQuery({ queryKey: ['acquisition', id], queryFn: ({ signal }) => getAcquisition(id, signal), retry: false });
   const a = q.data;
   const { team, nameOf } = useSalesTeam();
@@ -234,8 +239,9 @@ export function AcquisitionDetailPage() {
                 { label: 'Structural Issues', value: str(rep.structural) },
                 { label: 'Repair cost', value: num(rep.repairCost) ? price(num(rep.repairCost)) : '—' },
                 { label: 'Recommendation', value: str(rep.recommendation) },
-                { label: 'Site photos', value: (num(rep.photos) ?? 0) + ' uploaded' },
+                { label: 'Site photos', value: (arr(rep.photoUrls).length || num(rep.photos) || 0) + ' uploaded' },
               ],
+              images: arr(rep.photoUrls).map((u) => str(u)).filter(Boolean),
               text: str(rep.notes),
               actions: [btn('Edit report', () => void saveIns({ report: null, completed: true }))],
             }
@@ -245,20 +251,49 @@ export function AcquisitionDetailPage() {
                 f.inp('r.cond', 'Overall Condition', { type: 'select', options: ['Excellent', 'Good', 'Fair', 'Poor'], required: true }),
                 f.inp('r.struct', 'Structural Issues Found?', { type: 'select', options: ['No', 'Yes'], default: 'No' }),
                 f.str('r.struct') === 'Yes' ? f.inp('r.repair', 'Estimated repair cost (₹)', { type: 'number', required: true }) : null,
-                f.inp('r.photos', 'Site Photos (count uploaded)', { type: 'number', hint: 'Upload site photos as proofs in the call log / notes' }),
                 f.inp('r.rec', 'Your Recommendation', { type: 'select', options: ['Proceed ✅', 'Proceed with Caution ⚠️', 'Recommend Reject ❌'], required: true }),
                 f.inp('r.notes', 'Condition notes', { type: 'textarea' }),
               ],
+              custom: (
+                <div className={mediaStyles.mediaPick}>
+                  <label className={mediaStyles.fileBtn}>
+                    Upload site photos
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      multiple
+                      hidden
+                      onChange={(e) => {
+                        const files = Array.from(e.target.files || []);
+                        const bad = files.map(imageFileError).find(Boolean);
+                        if (bad) toast(bad);
+                        else setSitePhotos((cur) => [...cur, ...files].slice(0, 20));
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                  {sitePhotos.length > 0 && <p className={mediaStyles.panelNote}>{sitePhotos.length} photo{sitePhotos.length === 1 ? '' : 's'} ready. <button type="button" onClick={() => setSitePhotos([])}>Clear</button></p>}
+                </div>
+              ),
               actions: [
                 btn('Save Inspection Report', () => {
                   const req: Record<string, string> = { 'r.cond': 'Overall condition is required', 'r.rec': 'Recommendation is required' };
                   if (f.str('r.struct') === 'Yes') req['r.repair'] = 'Estimated repair cost (₹) is required';
                   if (!f.need(req)) return;
-                  if (!(Number(f.str('r.photos')) > 0)) return void f.fail('r.photos', 'Add photos before saving report');
-                  void saveIns(
-                    { report: { condition: f.str('r.cond'), structural: f.str('r.struct') || 'No', repairCost: Number(f.str('r.repair')) || 0, photos: Number(f.str('r.photos')), recommendation: f.str('r.rec'), notes: f.str('r.notes') } },
-                    '✅ Inspection report saved',
-                  ).then(() => f.clear('r.'));
+                  if (!sitePhotos.length) return toast('Upload at least one site photo before saving the report.');
+                  void (async () => {
+                    try {
+                      const photoUrls = await Promise.all(sitePhotos.map((file) => uploadPublicImage(file, { ownerType: 'acquisition', ownerId: a.id }, 'site_photo')));
+                      await saveIns(
+                        { report: { condition: f.str('r.cond'), structural: f.str('r.struct') || 'No', repairCost: Number(f.str('r.repair')) || 0, photos: photoUrls.length, photoUrls, recommendation: f.str('r.rec'), notes: f.str('r.notes') } },
+                        '✅ Inspection report saved',
+                      );
+                      setSitePhotos([]);
+                      f.clear('r.');
+                    } catch (err) {
+                      toast('⚠️ ' + formatApiError(err));
+                    }
+                  })();
                 }, 'primary'),
               ],
             },
@@ -332,17 +367,38 @@ export function AcquisitionDetailPage() {
     const lastAny = offers[offers.length - 1];
     const dl = str(wfd.negotiationDeadline);
     const dlPassed = !!dl && dl < today;
-    const confirmDeal = () =>
+    /* Two steps: enter the final price, then review the summary before it is locked. */
+    const reviewPrice = (agreed: number) => {
+      const discountPct = a.askingPrice ? ((a.askingPrice - agreed) / a.askingPrice) * 100 : 0;
+      const lastOffer = lastAny ? num(lastAny.amount) : undefined;
       modal.open({
-        title: 'Confirm Deal',
+        title: 'Confirm Final Price',
+        subtitle: 'Review the negotiated price. Once confirmed, it is locked and the deal moves to Token to Seller.',
+        info: [
+          { label: 'Seller asking price', value: price(a.askingPrice) },
+          ...(lastOffer != null ? [{ label: 'Last offer', value: price(lastOffer) }] : []),
+          { label: 'Discount', value: discountPct.toFixed(1) + '% · ' + price(Math.max(0, a.askingPrice - agreed)), color: discountPct > 20 ? '#dc2626' : undefined },
+          { label: 'Final agreed price', value: price(agreed), strong: true, color: '#15803d' },
+        ],
+        banners: discountPct > 20 ? [{ text: 'Large discount — confirm management approval before proceeding', tone: 'error' }] : [],
+        submit: 'Confirm Price ' + price(agreed),
+        tone: 'green',
+        onSubmit: () => move('token_to_seller', { agreedPrice: agreed, negotiation: { ...a.negotiation, agreedPrice: agreed } }, '🎉 Deal agreed at ' + price(agreed)),
+        extraActions: [{ label: 'Edit Price', onClick: () => confirmDeal(agreed) }],
+      });
+    };
+    const confirmDeal = (initial?: number) =>
+      modal.open({
+        title: 'Review & Confirm Price',
         fields: [
-          { key: 'price', label: 'Final agreed price (₹)', type: 'number', required: true, default: String(num((lastSeller || lastAny)?.amount) ?? (offerAmt || '')) },
+          { key: 'price', label: 'Final agreed price (₹)', type: 'number', required: true, default: String(initial ?? num((lastSeller || lastAny)?.amount) ?? (offerAmt || '')) },
           { key: 'mgmt', label: 'Management approval obtained', type: 'checkbox' },
         ],
         validate: (v) => ({ mgmt: Number(v.price) < a.askingPrice * 0.8 && !v.mgmt ? 'Large discount — get management approval' : '' }),
-        submit: '✅ Deal Agreed — Move to Token Payment',
+        submit: 'Review Price →',
         tone: 'green',
-        onSubmit: (v) => move('token_to_seller', { agreedPrice: Number(v.price), negotiation: { ...a.negotiation, agreedPrice: Number(v.price) } }, '🎉 Deal agreed at ' + price(Number(v.price))),
+        // The modal closes once this returns, so the review opens on the next tick.
+        onSubmit: (v) => void window.setTimeout(() => reviewPrice(Number(v.price)), 0),
       });
     main.push(
       { title: 'Negotiation Overview', cols: 3, fields: [{ label: 'Asking', value: price(a.askingPrice), strong: true }, { label: 'BG Offer', value: offerAmt ? price(offerAmt) : '—', strong: true, color: '#15803d' }, { label: 'Gap', value: offerAmt ? price(a.askingPrice - offerAmt) : '—', strong: true, color: '#c2410c' }] },
@@ -370,7 +426,7 @@ export function AcquisitionDetailPage() {
             const nextOffers = offers.map((x) => (x.status === 'active' ? { ...x, status: 'countered' } : x)).concat([{ amount: amt, by, status: f.str('o.st', 'Active').toLowerCase(), notes: f.str('o.notes'), offeredAt: new Date().toISOString() }]);
             void section('negotiation', { ...a.negotiation, offers: nextOffers }, by === 'Builtglory' ? { builtgloryOffer: amt } : {}, amt > a.askingPrice ? 'Offering above asking — great for seller' : '💰 Offer recorded').then(() => f.clear('o.'));
           }, 'primary'),
-          lastSeller ? btn('✅ Accept This Offer', confirmDeal, 'green') : null,
+          lastSeller ? btn('✅ Accept This Offer', () => confirmDeal(), 'green') : null,
         ],
       },
       {
@@ -394,7 +450,7 @@ export function AcquisitionDetailPage() {
         ],
         banners: lastAny && lastAny.offeredAt && Date.now() - Date.parse(str(lastAny.offeredAt)) > 48 * 36e5 ? [{ text: 'No seller response in 48 hours', tone: 'warn', action: { label: 'Send reminder', onClick: () => msgSeller('whatsapp', 'Hi ' + first + ', a gentle reminder about our offer for ' + a.title + '.') } }] : [],
       },
-      next([btn('🤝 Confirm Deal', confirmDeal, 'green'), btn('❌ Negotiation Failed', () => reject('❌ Negotiation Failed', 'Price too high'), 'red')]),
+      next([btn('🤝 Review & Confirm Price', () => confirmDeal(), 'green'), btn('❌ Negotiation Failed', () => reject('❌ Negotiation Failed', 'Price too high'), 'red')]),
     );
   }
 

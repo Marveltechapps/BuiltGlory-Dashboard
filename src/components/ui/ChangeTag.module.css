@@ -1,0 +1,12 @@
+/* NEW / UPDATE release pills (sidebar, section tabs and page headings). */
+.tag { display: inline-flex; flex-shrink: 0; align-items: center; border-radius: 4px; padding: 2px 6px; font-size: 10px; line-height: 1; font-weight: 700; text-transform: uppercase; letter-spacing: 0.025em; white-space: nowrap; }
+.compact { display: inline-block; padding: 1px 4px; font-size: 9px; line-height: 14px; }
+.new { background: #2563eb; color: #ffffff; }
+.update { border: 1px solid #fcd34d; background: #fffbeb; color: #78350f; }
+.newActive { background: #ffffff; color: #1d4ed8; }
+.updateActive { border: 0; background: rgba(255, 255, 255, 0.9); color: #78350f; }
+
+/* Collapsed-sidebar marker on the section icon. */
+.dot { position: absolute; right: -6px; top: -6px; width: 8px; height: 8px; border-radius: 9999px; box-shadow: 0 0 0 2px #ffffff; }
+.dotNew { background: #2563eb; }
+.dotUpdate { background: #f59e0b; }

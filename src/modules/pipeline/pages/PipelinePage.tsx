@@ -5,6 +5,7 @@ import { DataTable, type Cell, type Row } from '../../../components/tables/DataT
 import { readView, writeView } from '../../../components/tables/listState';
 import { Icon } from '../../../components/ui/Icon';
 import { ListHeader, PageStack } from '../../../components/ui/ListHeader';
+import { SafeImg } from '../../../components/ui/SafeImg';
 import { TONE } from '../../../constants/labels';
 import { ACQ_TAB, PRIORITY_RANK, SALES_TAB, STAGE_DOT } from '../../../constants/pipeline';
 import { useSalesTeam } from '../../../hooks/useTeam';
@@ -187,7 +188,7 @@ export function PipelinePage({ kind }: { kind: 'acquisition' | 'sales' }) {
             return (
               <div key={r.id} className={styles.card} style={{ opacity: r.stage === 'rejected' ? 0.75 : 1 }} onClick={open(r)} role="link" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && open(r)()}>
                 <div className={styles.media}>
-                  {r.photo ? <img className={styles.photo} src={r.photo} alt="" /> : <div style={{ display: 'flex', height: '100%', alignItems: 'center', justifyContent: 'center', color: '#94a3b8' }}><Icon name="building-2" size={40} stroke={1.5} /></div>}
+                  <SafeImg className={styles.photo} src={r.photo || undefined} alt="" fallback={<div style={{ display: 'flex', height: '100%', alignItems: 'center', justifyContent: 'center', color: '#94a3b8' }}><Icon name="building-2" size={40} stroke={1.5} /></div>} />
                   <div className={styles.shade} />
                   <div style={{ position: 'absolute', left: 10, top: 10, display: 'flex', gap: 6 }}>
                     {p && <span className={styles.pill} style={{ background: p.bg, color: p.fg }}>{p.text}</span>}

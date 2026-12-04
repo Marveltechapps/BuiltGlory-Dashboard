@@ -1,5 +1,6 @@
 import type { DetailAction, FormInput, SectionSpec } from '../../types/detail';
 import { Icon } from './Icon';
+import { SafeImg } from './SafeImg';
 import { SkeletonRows } from './Skeleton';
 import { BANNER_TONES, variantStyle } from './variants';
 import styles from './DetailSection.module.css';
@@ -94,7 +95,7 @@ export function DetailSection({ s }: { s: SectionSpec }) {
           );
         })}
         {s.images && s.images.length > 0 && (
-          <div className={styles.images}>{s.images.map((im) => <img key={im} src={im} alt="" />)}</div>
+          <div className={styles.images}>{s.images.map((im) => <SafeImg key={im} src={im} alt="" fallback={<span className={styles.imageEmpty}><Icon name="building-2" size={28} stroke={1.5} /></span>} />)}</div>
         )}
         {fields.length > 0 && (
           <div className={styles.fields} style={{ gridTemplateColumns: fieldCols }}>

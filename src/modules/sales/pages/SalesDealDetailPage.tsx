@@ -30,10 +30,12 @@ import { createLog, uploadProof } from '../../../services/workflow';
 import { askConfirm, openCompose, toast } from '../../../store/uiStore';
 import type { SectionSpec } from '../../../types/detail';
 
+/** Step tracker; each step links to its pipeline tab ("Payment" → the Stage Payment tab for stage-payment deals). */
 const FLOW = [
-  { value: 'active_leads', label: 'Active Leads' }, { value: 'site_visits', label: 'Site Visits' }, { value: 'negotiation', label: 'Negotiation' },
-  { value: 'token_payment', label: 'Token Payment' }, { value: 'payment', label: 'Payment' }, { value: 'interior_design', label: 'Interior Design' },
-  { value: 'documentation', label: 'Documentation' }, { value: 'closed', label: 'Closed' },
+  { value: 'active_leads', label: 'Active Leads', path: '/admin/sales/leads' }, { value: 'site_visits', label: 'Site Visits', path: '/admin/sales/visits' },
+  { value: 'negotiation', label: 'Negotiation', path: '/admin/sales/negotiation' }, { value: 'token_payment', label: 'Token Payment', path: '/admin/sales/token' },
+  { value: 'payment', label: 'Payment', path: '/admin/sales/fullpayment' }, { value: 'interior_design', label: 'Interior Design', path: '/admin/sales/interior' },
+  { value: 'documentation', label: 'Documentation', path: '/admin/sales/documentation' }, { value: 'closed', label: 'Closed', path: '/admin/sales/closed' },
 ];
 const STAGE_NEXT: Record<string, string[]> = {
   active_leads: ['site_visits'],
@@ -1027,7 +1029,7 @@ export function SalesDealDetailPage() {
         lock,
         stageBanner ? { text: 'Stage updated to ' + stageBanner, tone: 'info', actions: [{ label: 'Send WhatsApp to Buyer', onClick: () => msg('whatsapp', 'Hi ' + first + ', an update on ' + d.propertyTitle + ': your deal moved to ' + stageBanner + '.') }], dismiss: () => setStageBanner(null) } : null,
       ]}
-      steps={['lost', 're_engagement'].includes(stage) ? [] : FLOW}
+      steps={['lost', 're_engagement'].includes(stage) ? [] : FLOW.map((x) => (x.value === 'payment' && stage === 'stage_payment' ? { ...x, path: '/admin/sales/stagepayment' } : x))}
       currentStep={idx}
       main={['lost', 're_engagement'].includes(stage) ? [{ title: label, banners: [{ text: stage === 'lost' ? '❌ Lost' : '🔄 Re-engagement', tone: stage === 'lost' ? 'error' : 'warn' }] }, ...main] : main}
       side={[

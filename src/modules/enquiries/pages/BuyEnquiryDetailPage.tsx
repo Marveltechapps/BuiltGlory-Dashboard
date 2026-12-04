@@ -4,7 +4,7 @@ import { detailStateOf } from '../../../components/detail/detailState';
 import { btn, crumbsFor, personSection, propertySection, statusBadge } from '../../../components/detail/sections';
 import { useFormModal } from '../../../components/ui/FormModal';
 import { RecordDetailView } from '../../../components/ui/RecordDetailView';
-import { INTEREST_LONG, SLOTS } from '../../../constants/enquiries';
+import { buyStatusLabel, INTEREST_LONG, SLOTS } from '../../../constants/enquiries';
 import { useEditLock } from '../../../hooks/useEditLock';
 import { useFormFields } from '../../../hooks/useFormFields';
 import { useProperty } from '../../../hooks/useProperty';
@@ -127,7 +127,7 @@ export function BuyEnquiryDetailPage() {
       backPath="/admin/enquiries/buy"
       crumbs={crumbsFor('Enquiries', '/admin/enquiries/buy', 'Buy Enquiries', '/admin/enquiries/buy', e.buyerName)}
       title={e.buyerName}
-      badges={[statusBadge(e.status), e.userType !== 'resident' ? { text: e.userType.toUpperCase(), tone: 'indigo' } : null]}
+      badges={[statusBadge(e.status, buyStatusLabel(e.status)), e.userType !== 'resident' ? { text: e.userType.toUpperCase(), tone: 'indigo' } : null]}
       meta={shortId(e.id, e.referenceId) + ' • Submitted ' + relativeLong(e.createdAt) + ' • Source: ' + statusLabel(e.source || 'app')}
       hActions={[
         btn('📞 Call Now', () => callPhone(e.buyerName, e.phone)),
@@ -171,7 +171,7 @@ export function BuyEnquiryDetailPage() {
         {
           title: 'Status',
           formCols: 1,
-          form: [f.inp('status', 'Enquiry status', { type: 'select', options: statusOptions.map((s) => ({ value: s, label: statusLabel(s) })), default: e.status })],
+          form: [f.inp('status', 'Enquiry status', { type: 'select', options: statusOptions.map((s) => ({ value: s, label: buyStatusLabel(s) || statusLabel(s) })), default: e.status })],
           actions: [btn('Update Status', () => { const s = f.str('status', e.status); if (s !== e.status) setStatus(s); }, 'primary', { loading: update.isPending })],
         },
         {

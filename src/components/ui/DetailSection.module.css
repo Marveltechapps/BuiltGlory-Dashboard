@@ -11,6 +11,7 @@
 .bannerAction { font-size: 12px; font-weight: 600; text-decoration: underline; }
 .images { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
 .images img { height: 110px; width: 100%; border-radius: 8px; object-fit: cover; background: #f1f5f9; }
+.imageEmpty { display: flex; height: 110px; width: 100%; align-items: center; justify-content: center; border-radius: 8px; background: #f1f5f9; color: #94a3b8; }
 .fields { display: grid; gap: 12px 16px; }
 .fieldLabel { font-size: 11px; line-height: 16px; text-transform: uppercase; letter-spacing: 0.025em; color: var(--color-muted); }
 .fieldValue { overflow-wrap: anywhere; font-size: 14px; line-height: 20px; }
@@ -36,6 +37,8 @@
 .form { display: grid; gap: 12px 14px; }
 .formLabel { display: flex; min-width: 0; flex-direction: column; gap: 4px; font-size: 13px; line-height: 18px; font-weight: 500; }
 .formLabel :global(.bg-input) { font-weight: 400; }
+/* Inputs and selects inherit the label's 18px line-height in the design; textareas keep 20px. */
+.formLabel :global(input.bg-input), .formLabel :global(select.bg-input) { line-height: 18px; }
 .req { color: #dc2626; }
 .err { font-size: 12px; line-height: 16px; font-weight: 400; color: #dc2626; }
 .hint { font-size: 12px; line-height: 16px; font-weight: 400; color: var(--color-muted); }

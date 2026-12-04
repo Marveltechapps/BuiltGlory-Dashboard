@@ -6,6 +6,8 @@ import { RecordDetailView } from '../../../components/ui/RecordDetailView';
 import { useFormFields } from '../../../hooks/useFormFields';
 import { useRefreshingMutation } from '../../../hooks/useRefreshingMutation';
 import { formatApiError } from '../../../lib/apiClient';
+import { imageFileError, uploadPublicImage } from '../../../lib/uploads';
+import { useAuthStore } from '../../../store/authStore';
 import { badge, date, price, todayIso } from '../../../lib/format';
 import { createContent, deleteContent, reorderContent, updateContent } from '../../../services/content';
 import { listProperties, updateProperty, updatePropertyStatus } from '../../../services/properties';
@@ -13,7 +15,7 @@ import { askConfirm, toast } from '../../../store/uiStore';
 import type { ContentItem } from '../../../types/content';
 import type { SectionSpec } from '../../../types/detail';
 import { CONFIG_RECORDS, useToolsContent } from '../hooks/useToolsContent';
-import { isHttps, move, uid } from './toolsShared';
+import { move, uid } from './toolsShared';
 
 interface HomeSection { id: string; label: string; description: string; isActive: boolean; canDisable: boolean; order: number }
 interface Banner { id: string; title: string; subtitle: string; ctaText: string; bgColor: string; imageUrl: string; navigateTo: string; externalUrl: string; startDate: string; expiryDate: string; isActive: boolean; order: number }
@@ -21,6 +23,14 @@ interface Slide { id: string; order: number; title: string; description: string;
 interface TypeVis { id: string; slug: string; typeName: string; displayName: string; showOnBuy: boolean; showOnSell: boolean; order: number }
 
 const D = 864e5;
+
+async function storedImage(value: unknown, fallback: string, documentType: string) {
+  if (!(value instanceof File)) return fallback;
+  const admin = useAuthStore.getState().session?.admin;
+  const ownerId = admin?._id || admin?.id || '';
+  if (!ownerId) throw new Error('Sign in again before uploading an image.');
+  return uploadPublicImage(value, { ownerType: 'user', ownerId }, documentType);
+}
 const SUB_TABS: Array<[string, string]> = [['home', '🏠 Home Screen'], ['onboarding', '👋 Onboarding'], ['faq', '❓ FAQ'], ['terms', '📜 Terms & Conditions'], ['privacy', '🔒 Privacy Policy'], ['about', 'ℹ️ About App'], ['push', '🔔 Push Notifications']];
 
 /** App home screen structure used until a layout is saved (the sections the customer app renders). */
@@ -94,21 +104,21 @@ export function AppContentTab() {
         { key: 's', label: 'Subtitle / Description', placeholder: 'e.g. Starting ₹45L onwards', default: b?.subtitle },
         { key: 'cta', label: 'CTA Button Text', placeholder: 'e.g. View Properties', default: b?.ctaText },
         { key: 'bg', label: 'Background Color', type: 'select', options: ['Blue', 'Green', 'Orange', 'Purple', 'Red', 'Dark', 'Teal'], default: b?.bgColor || 'Blue' },
-        { key: 'img', label: 'Image URL (optional)', hint: 'Recommended: 800×400px, max 2MB', default: b?.imageUrl },
+        { key: 'img', label: 'Banner image', type: 'file', accept: 'image/jpeg,image/png,image/webp', hint: b?.imageUrl ? 'Leave empty to keep the current image' : 'JPG, PNG, or WEBP. Recommended 800×400.' },
         { key: 'nav', label: 'When user taps banner, go to:', type: 'select', options: NAV_OPTIONS, default: b?.navigateTo || 'Open full Featured list' },
         { key: 'url', label: 'External URL', default: b?.externalUrl },
         { key: 'start', label: 'Start Date', type: 'date', default: b?.startDate },
         { key: 'end', label: 'Expiry Date', type: 'date', default: b?.expiryDate },
       ],
       validate: (v) => ({
-        img: isHttps(v.img) ? '' : 'URL must start with https://',
+        img: v.img instanceof File ? imageFileError(v.img) || '' : '',
         url: v.nav === 'External URL' && !/^https:\/\//.test(s(v.url)) ? 'URL must start with https://' : '',
         end: v.start && v.end && s(v.end) < s(v.start) ? 'Expiry must be after start' : '',
       }),
       submit: 'Save Banner',
       onSubmit: async (v) => {
         const rec: Banner = {
-          id: b?.id || uid('BN'), title: s(v.t).trim(), subtitle: s(v.s), ctaText: s(v.cta) || 'View', bgColor: s(v.bg), imageUrl: s(v.img).trim(), navigateTo: s(v.nav),
+          id: b?.id || uid('BN'), title: s(v.t).trim(), subtitle: s(v.s), ctaText: s(v.cta) || 'View', bgColor: s(v.bg), imageUrl: await storedImage(v.img, b?.imageUrl || '', 'banner'), navigateTo: s(v.nav),
           externalUrl: s(v.url).trim(), startDate: s(v.start), expiryDate: s(v.end), isActive: b ? b.isActive : true, order: b?.order ?? banners.length + 1,
         };
         await saveBanners(b ? banners.map((x) => (x.id === b.id ? rec : x)) : [...banners, rec], b ? 'Banner updated' : '✅ Banner saved');
@@ -340,11 +350,11 @@ export function AppContentTab() {
             fields: [
               { key: 't', label: 'Title (required, max 50)', required: true },
               { key: 'd', label: 'Description (required, max 120)', type: 'textarea', required: true },
-              { key: 'img', label: 'Image URL (optional)' },
+              { key: 'img', label: 'Slide image', type: 'file', accept: 'image/jpeg,image/png,image/webp' },
               { key: 'a', label: 'Active', type: 'checkbox', default: true },
             ],
-            validate: (v) => ({ t: s(v.t).length > 50 ? 'Max 50 characters' : '', d: s(v.d).length > 120 ? 'Max 120 characters' : '', img: isHttps(v.img) ? '' : 'URL must start with https://' }),
-            onSubmit: (v) => saveSlides([...slides, { id: uid('OB'), order: slides.length + 1, title: s(v.t).trim(), description: s(v.d).trim(), imageUrl: s(v.img).trim(), isActive: !!v.a }], '✅ Slide added'),
+            validate: (v) => ({ t: s(v.t).length > 50 ? 'Max 50 characters' : '', d: s(v.d).length > 120 ? 'Max 120 characters' : '', img: v.img instanceof File ? imageFileError(v.img) || '' : '' }),
+            onSubmit: async (v) => saveSlides([...slides, { id: uid('OB'), order: slides.length + 1, title: s(v.t).trim(), description: s(v.d).trim(), imageUrl: await storedImage(v.img, '', 'onboarding'), isActive: !!v.a }], '✅ Slide added'),
           })),
         btn('Save Onboarding Slides', () => {
           if (slides.length < 2 || !act) return toast('Fix the slide rules before saving');

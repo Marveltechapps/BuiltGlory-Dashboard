@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { BadgeSpec } from '../../lib/format';
 import { Icon } from '../ui/Icon';
+import { SafeImg } from '../ui/SafeImg';
 import { Skeleton } from '../ui/Skeleton';
 import styles from './DataTable.module.css';
 
@@ -38,6 +39,8 @@ export interface Cell {
   iconTitle?: string;
   tags?: Array<BadgeSpec | null | false | undefined>;
   badges?: Array<BadgeSpec | null | false | undefined>;
+  /** Let long badge text wrap inside a 160px pill instead of widening the column. */
+  wrapBadges?: boolean;
   progress?: number | null;
   progressColor?: string;
   flags?: Array<CellFlag | null | false | undefined>;
@@ -104,7 +107,7 @@ function CellView({ c }: { c: Cell }) {
   return (
     <div className={styles.cell}>
       {c.initials && <span className={styles.initials}>{c.initials}</span>}
-      {c.thumb ? <img className={styles.thumb} src={c.thumb} alt="" /> : c.thumb === '' ? <span className={styles.thumbEmpty}><Icon name="building-2" size={18} /></span> : null}
+      {c.thumb ? <SafeImg className={styles.thumb} src={c.thumb} alt="" fallback={<span className={styles.thumbEmpty}><Icon name="building-2" size={18} /></span>} /> : c.thumb === '' ? <span className={styles.thumbEmpty}><Icon name="building-2" size={18} /></span> : null}
       {c.dot && <span className={styles.dot} style={{ background: c.dot }} />}
       <div className={styles.stack}>
         {hasTitle && (
@@ -116,7 +119,7 @@ function CellView({ c }: { c: Cell }) {
         )}
         {c.sub && <span className={styles.sub}>{c.sub}</span>}
         {badges.length > 0 && (
-          <div className={styles.badges}>{badges.map((b, i) => <span key={i} className={styles.badge} style={{ background: b.bg, color: b.fg }}>{b.text}</span>)}</div>
+          <div className={styles.badges}>{badges.map((b, i) => <span key={i} className={c.wrapBadges ? `${styles.badge} ${styles.badgeWrap}` : styles.badge} style={{ background: b.bg, color: b.fg }}>{b.text}</span>)}</div>
         )}
         {progress != null && (
           <div className={styles.progress}>

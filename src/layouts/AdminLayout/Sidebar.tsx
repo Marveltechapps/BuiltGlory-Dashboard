@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { OVERVIEW } from '../../constants/nav';
 import { allowedSections } from '../../constants/permissions';
+import { ChangeDot, ChangeTag, type ChangeKind } from '../../components/ui/ChangeTag';
 import { Icon } from '../../components/ui/Icon';
 import { useClickOutside } from '../../hooks/useDomUtils';
 import { useSession } from '../../hooks/useSession';
@@ -38,7 +39,7 @@ export function Sidebar({ mode, mobileOpen, onToggle, badges, onLogout }: Sideba
 
   const sections = allowedSections(admin);
   const items = [
-    { key: 'overview', label: OVERVIEW.label, icon: OVERVIEW.icon, href: OVERVIEW.path, active: pathname === OVERVIEW.path, badge: null as null | { value: string; bg: string; fg: string } },
+    { key: 'overview', label: OVERVIEW.label, icon: OVERVIEW.icon, tag: OVERVIEW.tag as ChangeKind | undefined, href: OVERVIEW.path, active: pathname === OVERVIEW.path, badge: null as null | { value: string; bg: string; fg: string } },
     ...sections.map((s) => {
       const c = badges[s.id] || 0;
       const v = s.id === 'enquiries' || s.id === 'users' ? 'red' : s.id === 'sales' ? 'blue' : 'orange';
@@ -46,6 +47,7 @@ export function Sidebar({ mode, mobileOpen, onToggle, badges, onLogout }: Sideba
         key: s.id,
         label: s.label,
         icon: s.icon,
+        tag: s.tag,
         href: s.tabs[0]!.path,
         active: s.tabs.some((t) => t.path === pathname),
         badge: c > 0 ? { value: c > 99 ? '99+' : String(c), bg: BADGE[v]![0], fg: BADGE[v]![1] } : null,
@@ -85,7 +87,7 @@ export function Sidebar({ mode, mobileOpen, onToggle, badges, onLogout }: Sideba
             <Link
               key={it.key}
               to={it.href}
-              aria-label={collapsed ? it.label : undefined}
+              aria-label={collapsed ? `${it.label}${it.tag ? (it.tag === 'new' ? ' (new)' : ' (updated)') : ''}` : undefined}
               aria-current={it.active ? 'page' : undefined}
               className={[styles.navItem, it.active ? styles.navActive : ''].join(' ')}
               style={{ padding: collapsed ? '8px 8px' : '8px 12px', justifyContent: collapsed ? 'center' : 'flex-start' }}
@@ -95,10 +97,14 @@ export function Sidebar({ mode, mobileOpen, onToggle, badges, onLogout }: Sideba
               onBlur={hideTip}
               onClick={hideTip}
             >
-              <Icon name={it.icon} size={16} />
+              <span className={styles.navIcon}>
+                <Icon name={it.icon} size={16} />
+                {collapsed && it.tag && <ChangeDot kind={it.tag} />}
+              </span>
               {!collapsed && (
                 <>
                   <span className={styles.navLabel}>{it.label}</span>
+                  {it.tag && <ChangeTag kind={it.tag} compact active={it.active} />}
                   {it.badge && <span className={styles.navBadge} style={{ background: it.badge.bg, color: it.badge.fg }}>{it.badge.value}</span>}
                 </>
               )}

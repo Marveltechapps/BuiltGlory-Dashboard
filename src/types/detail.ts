@@ -106,6 +106,8 @@ export interface SectionSpec {
 export interface StepSpec {
   value: string;
   label: string;
+  /** List route for this stage; the step tracker links to it ("View all in …"). */
+  path?: string;
 }
 
 export interface Crumb {

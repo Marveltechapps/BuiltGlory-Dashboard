@@ -5,6 +5,9 @@ import {
   FilterX, HelpCircle, Image, Inbox, LayoutDashboard, LayoutGrid, List, Loader2, LogOut, Mail, MapPin, Menu, MessageCircle, MessageSquare,
   MoreHorizontal, Pause, Pencil, Phone, PhoneOff, Play, Plus, RefreshCw, Search, SearchX, Send, Settings, Shield, ShieldCheck, Star, Trash2,
   TrendingUp, Unlock, Upload, User, UserPlus, UserRound, Users, Video, Wrench, X, XCircle, Handshake,
+  ArrowRight, BadgeCheck, Earth, HeartHandshake, Lock,
+  Gauge, MonitorSmartphone, Leaf, House,
+  ListOrdered, BellRing, Cpu, Wind, ArrowUpRight,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -20,6 +23,9 @@ const ICONS: Record<string, LucideIcon> = {
   'search-x': SearchX, send: Send, settings: Settings, shield: Shield, 'shield-check': ShieldCheck, star: Star, 'trash-2': Trash2,
   'trending-up': TrendingUp, unlock: Unlock, upload: Upload, user: User, 'user-plus': UserPlus, 'user-round': UserRound, users: Users,
   video: Video, wrench: Wrench, x: X, 'x-circle': XCircle,
+  'arrow-right': ArrowRight, 'badge-check': BadgeCheck, 'globe-2': Earth, home: House, 'heart-handshake': HeartHandshake, lock: Lock,
+  'gauge': Gauge, 'monitor-smartphone': MonitorSmartphone, 'leaf': Leaf,
+  'list-ordered': ListOrdered, 'bell-ring': BellRing, 'cpu': Cpu, 'wind': Wind, 'arrow-up-right': ArrowUpRight,
 };
 
 export type IconName = keyof typeof ICONS | (string & {});

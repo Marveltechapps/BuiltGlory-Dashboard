@@ -152,7 +152,7 @@ export function UsersList({ tab }: { tab: Tab }) {
         <div className={listStyles.controls}>
           <div className={listStyles.search}>
             <span className={listStyles.searchIcon}><Icon name="search" size={16} /></span>
-            <input type="search" className={listStyles.searchInput} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, phone, email, city…" aria-label="Search users" />
+            <input type="search" className={`${listStyles.searchInput} ${listStyles.searchInputInherit}`} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, phone, email, city…" aria-label="Search users" />
           </div>
           {tab === 'all' && (
             <select className={listStyles.select} value={role} onChange={(e) => setRole(e.target.value)} aria-label="Role">

@@ -11,7 +11,10 @@ import { useWorkflowSections } from '../../../hooks/useWorkflowSections';
 import { copyText } from '../../../lib/contact';
 import { badge, date, num, price, todayIso, typeLabel } from '../../../lib/format';
 import { sendAdminPush } from '../../../services/notifications';
-import { getProperty } from '../../../services/properties';
+import { imageFileError } from '../../../lib/uploads';
+import { getProperty, uploadPropertyMedia } from '../../../services/properties';
+import { formatApiError } from '../../../lib/apiClient';
+import mediaStyles from '../components/Properties.module.css';
 import { askConfirm, toast } from '../../../store/uiStore';
 import type { Property, PropertyPayload } from '../../../types/properties';
 import { PROPERTY_STATUS, areaOf, bhkOf, displayStatus, reraOf } from '../constants';
@@ -47,12 +50,12 @@ const addressOf = (p: Property, patch: Partial<NonNullable<PropertyPayload['addr
 export function PropertyDetailPage() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
-  const f = useFormFields();
   const modal = useFormModal();
   const act = usePropertyActions();
   const { admin } = useSession();
   const q = useQuery({ queryKey: ['property', id], queryFn: ({ signal }) => getProperty(id, signal), retry: false });
   const p = q.data;
+  const f = useFormFields();
   const wf = useWorkflowSections('property', id, f, p?.createdAt);
   const lock = useEditLock('property', id);
 
@@ -85,6 +88,31 @@ export function PropertyDetailPage() {
   const patch = (body: PropertyPayload, msg?: string) => act.patch(p, body, msg);
   const setMedia = (key: string, value: string | null, msg: string) => patch({ media: { ...media, [key]: value } }, msg);
   const setMediaPhotos = (photos: string[], msg: string) => patch({ media: { ...media, photos, coverPhoto: photos[0] ?? null } }, msg);
+  const uploadPhotos = async (list: FileList | null) => {
+    const files = Array.from(list || []);
+    const bad = files.map(imageFileError).find(Boolean);
+    if (!files.length) return;
+    if (bad) return toast(bad);
+    try {
+      const result = await uploadPropertyMedia(p.id, files, 'photo');
+      act.refresh([p.id]);
+      toast(result.pendingReview ? 'Some photos are waiting for a scan and were not attached.' : '📸 Photos uploaded');
+    } catch (err) {
+      toast('⚠️ ' + formatApiError(err));
+    }
+  };
+  const uploadSingleImage = (key: 'droneImageUrl' | 'floorPlanUrl', label: string, documentType: string) =>
+    modal.open({
+      title: label,
+      fields: [{ key: 'file', label: 'Image file', type: 'file', accept: 'image/jpeg,image/png,image/webp', required: true, reqMsg: 'Choose an image file' }],
+      validate: (v) => ({ file: v.file instanceof File ? imageFileError(v.file) || '' : 'Choose an image file' }),
+      onSubmit: async (v) => {
+        const result = await uploadPropertyMedia(p.id, [v.file as File], documentType);
+        act.refresh([p.id]);
+        if (result.pendingReview && !result.property[key]) toast(label + ' is waiting for a scan.');
+        else toast('✅ ' + label + ' saved');
+      },
+    });
 
   const notifySavers = async (np: number) => {
     if (!p.savedByUsers.length) return toast('No buyers have saved this property — no price drop notification sent');
@@ -226,18 +254,28 @@ export function PropertyDetailPage() {
       main={[
         {
           title: 'Photos',
-          images: p.photos,
-          empty: p.photos.length ? '' : 'No photos — add photos to make this property visible on app',
-          formCols: 1,
-          form: [f.inp('ph', '', { placeholder: 'https://… photo URL' })],
-          actions: [
-            btn('+ Add Photo URL', () => {
-              const u = f.str('ph').trim();
-              if (!u || !isUrl(u)) return void f.fail('ph', 'URL must start with https://');
-              void setMediaPhotos([...p.photos, u], '📸 Photo added').then(() => f.set('ph', ''));
-            }, 'outline', { loading: act.busy }),
-            p.photos.length ? btn('Remove last', () => void setMediaPhotos(p.photos.slice(0, -1), 'Photo removed'), 'red') : null,
-          ],
+          empty: p.photos.length ? '' : 'No photos — upload a photo to make this property visible on the app',
+          custom: (
+            <div className={mediaStyles.mediaPick}>
+              {p.photos.length > 0 && (
+                <div className={mediaStyles.photoGrid}>
+                  {p.photos.map((url, i) => (
+                    <div key={url} className={mediaStyles.photoTile}>
+                      <img src={url} alt="" />
+                      <div className={mediaStyles.photoActions}>
+                        {i > 0 && <button type="button" onClick={() => void setMediaPhotos([url, ...p.photos.filter((x) => x !== url)], 'Cover photo updated')}>Cover</button>}
+                        <button type="button" onClick={() => void setMediaPhotos(p.photos.filter((x) => x !== url), 'Photo removed')}>Remove</button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <label className={mediaStyles.fileBtn}>
+                {act.busy ? 'Uploading…' : 'Upload photos'}
+                <input type="file" accept="image/jpeg,image/png,image/webp" multiple hidden disabled={act.busy} onChange={(e) => { void uploadPhotos(e.target.files); e.target.value = ''; }} />
+              </label>
+            </div>
+          ),
         },
         {
           title: 'Media & Virtual Tour',
@@ -251,7 +289,7 @@ export function PropertyDetailPage() {
               badges: [url ? badge('Added', 'green') : badge('Missing', 'muted')],
               actions: [
                 url ? { label: 'Preview', onClick: () => window.open(url, '_blank', 'noopener,noreferrer') } : null,
-                { label: url ? 'Edit' : '+ Add', onClick: () => addMedia(key, label) },
+                { label: url ? 'Replace' : '+ Add', onClick: () => (key === 'droneImageUrl' ? uploadSingleImage('droneImageUrl', label, 'drone_image') : key === 'floorPlanUrl' ? uploadSingleImage('floorPlanUrl', label, 'floor_plan') : addMedia(key, label)) },
                 url ? { label: 'Remove', variant: 'red' as const, onClick: () => void setMedia(key, null, label + ' removed') } : null,
               ],
             };

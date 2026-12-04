@@ -1,12 +1,15 @@
 /** Status label + tone per enquiry tab, from the reference Enquiries screen. */
 export const ENQ_STATUS: Record<string, Record<string, [string, string]>> = {
-  buy: { new: ['New', 'blue'], responded: ['Responded', 'green'], visit_scheduled: ['Visit Scheduled', 'purple'], negotiating: ['Negotiating', 'orange'], closed: ['Closed', 'muted'] },
+  buy: { new: ['New', 'blue'], responded: ['Responded', 'green'], visit_scheduled: ['Site visit with Builtglory advisor', 'purple'], negotiating: ['Price agreed with Builtglory', 'orange'], closed: ['Closed', 'muted'] },
   sell: { draft: ['Draft', 'muted'], new: ['New', 'blue'], under_review: ['Under Review', 'amber'], approved: ['Approved', 'green'], accepted: ['Accepted', 'green'], active: ['Active', 'green'], negotiating: ['Negotiating', 'orange'], changes_requested: ['Changes Requested', 'orange'], rejected: ['Rejected', 'red'], paused: ['Paused', 'muted'], sold: ['Sold', 'purple'] },
   visits: { scheduled: ['Scheduled', 'blue'], confirmed: ['Confirmed', 'green'], completed: ['Completed', 'muted'], cancelled: ['Cancelled', 'red'], missed: ['Missed', 'orange'], rescheduled: ['Rescheduled', 'purple'] },
   callbacks: { pending: ['Pending', 'orange'], called: ['Called', 'blue'], resolved: ['Resolved', 'green'], missed: ['Missed', 'red'], rescheduled: ['Rescheduled', 'purple'], overdue: ['Overdue', 'red'] },
   interior: { new: ['New', 'blue'], contacted: ['Contacted', 'teal'], quote_sent: ['Quote Sent', 'purple'], accepted: ['Accepted', 'green'], negotiating: ['Negotiating', 'orange'], declined: ['Declined', 'red'], completed: ['Completed', 'muted'] },
   chat: { active: ['Active', 'blue'], deal_agreed: ['Deal Agreed', 'green'], lost: ['Lost', 'red'], inactive: ['Inactive', 'muted'] },
 };
+
+/** Buy enquiry status wording ("Site visit with Builtglory advisor"…) wherever a buy enquiry status is shown. */
+export const buyStatusLabel = (status: string): string | undefined => ENQ_STATUS.buy?.[status]?.[0];
 
 export const ENQ_TABS: Record<string, string[]> = {
   buy: ['all', 'new', 'responded', 'visit_scheduled', 'negotiating', 'closed'],

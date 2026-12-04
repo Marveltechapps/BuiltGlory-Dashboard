@@ -41,3 +41,5 @@
 .greenLg { display: inline-flex; height: 40px; align-items: center; border-radius: 8px; border: 1px solid #bbf7d0; background: #f0fdf4; padding: 0 12px; font-size: 14px; font-weight: 500; color: #15803d; }
 .previewBox { margin-top: 16px; overflow: hidden; border-radius: 12px; border: 1px solid var(--color-border); }
 .spec { border-radius: 8px; background: #f1f5f9; padding: 6px; text-align: center; }
+/* Buy enquiries: preferred visit time under the interest badge ("Interest & visit" column). */
+.visitPref { font-size: 12px; line-height: 16px; color: #475569; }

@@ -13,6 +13,7 @@
 .navItem { position: relative; display: flex; align-items: center; gap: 12px; border-radius: 12px; font-size: 14px; line-height: 20px; font-weight: 500; text-decoration: none; transition: all 200ms; color: #334155; }
 .navItem:hover { text-decoration: none; background: #eff6ff; color: #2563eb; }
 .navActive, .navActive:hover { background: #2563eb; color: #ffffff; box-shadow: var(--shadow-sm); }
+.navIcon { position: relative; display: inline-flex; flex-shrink: 0; }
 .navLabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .navBadge { margin-left: auto; display: inline-flex; min-width: 20px; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 9999px; padding: 0 6px; font-size: 10px; line-height: 16px; font-weight: 600; }
 .sbFoot { position: relative; flex-shrink: 0; border-top: 1px solid var(--color-border); }
@@ -79,4 +80,5 @@
 .tab { display: inline-flex; height: 44px; flex-shrink: 0; align-items: center; border-bottom: 2px solid transparent; padding: 0 20px; font-size: 14px; line-height: 20px; font-weight: 500; color: var(--color-muted); text-decoration: none; transition: color 150ms; }
 .tab:hover { color: #0f172a; text-decoration: none; }
 .tabActive, .tabActive:hover { border-bottom-color: #2563eb; color: #2563eb; }
+.tabTag { margin-left: 6px; }
 .main { flex: 1; }

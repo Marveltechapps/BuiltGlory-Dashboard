@@ -4,6 +4,7 @@ import { DataTable, type Row } from '../../../components/tables/DataTable';
 import { matches, readView, writeView } from '../../../components/tables/listState';
 import { Icon } from '../../../components/ui/Icon';
 import { ListHeader, PageStack } from '../../../components/ui/ListHeader';
+import { SafeImg } from '../../../components/ui/SafeImg';
 import { useViewport } from '../../../hooks/useViewport';
 import { saveBlob } from '../../../lib/apiClient';
 import { addDaysIso, badge, date, num, price, relativeLong, todayIso, typeLabel } from '../../../lib/format';
@@ -153,7 +154,7 @@ export function PropertiesList({ tab }: { tab: ListTab }) {
       <ListHeader
         title={titleTab}
         count={String(base.length)}
-        search={{ value: search, onChange: (v) => { setSearch(v); setPage(1); }, placeholder: 'Search title, locality, city…' }}
+        search={{ value: search, onChange: (v) => { setSearch(v); setPage(1); }, placeholder: 'Search title, locality, city…', inheritLineHeight: true }}
         selects={[
           { label: 'Type', value: typeF, onChange: (v) => { setTypeF(v); setPage(1); }, options: [{ value: 'all', label: 'All Types' }, ...FILTER_TYPES.map(([value, label]) => ({ value, label }))] },
           { label: 'Status', value: statusF, onChange: (v) => { setStatusF(v); setPage(1); }, options: [{ value: 'all', label: 'All Status' }, ...Object.entries(PROPERTY_STATUS).map(([value, [label]]) => ({ value, label }))] },
@@ -237,7 +238,7 @@ export function PropertiesList({ tab }: { tab: ListTab }) {
             return (
               <div key={p.id} className={styles.card} role="button" tabIndex={0} onClick={open(p)} onKeyDown={(e) => e.key === 'Enter' && open(p)()}>
                 <div className={styles.cardMedia}>
-                  {photo ? <img src={photo} alt="" /> : <div className={styles.cardNoPhoto}><Icon name="building-2" size={40} stroke={1.5} /></div>}
+                  <SafeImg src={photo || undefined} alt="" fallback={<div className={styles.cardNoPhoto}><Icon name="building-2" size={40} stroke={1.5} /></div>} />
                   <div className={styles.cardTags}>
                     {[p.isFeatured ? badge('⭐ Featured', 'amber') : null, p.isUpcoming ? badge('🕐 Upcoming', 'purple') : null].filter(Boolean).map((t) => (
                       <span key={t!.text} className={styles.pill} style={{ background: t!.bg, color: t!.fg }}>{t!.text}</span>

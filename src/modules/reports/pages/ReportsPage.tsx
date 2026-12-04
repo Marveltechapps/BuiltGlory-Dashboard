@@ -112,7 +112,7 @@ function Header({ title, subtitle, children }: { title: string; subtitle: string
     <div className={styles.head}>
       <div>
         <h2 className={styles.title}>{title}</h2>
-        <p className={styles.muted}>{subtitle}</p>
+        <p className={styles.subtitle}>{subtitle}</p>
       </div>
       {children}
     </div>

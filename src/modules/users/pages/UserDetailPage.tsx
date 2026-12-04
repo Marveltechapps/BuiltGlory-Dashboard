@@ -4,6 +4,7 @@ import { detailStateOf } from '../../../components/detail/detailState';
 import { btn, contactActions } from '../../../components/detail/sections';
 import { useFormModal } from '../../../components/ui/FormModal';
 import { RecordDetailView } from '../../../components/ui/RecordDetailView';
+import { buyStatusLabel } from '../../../constants/enquiries';
 import { useEditLock } from '../../../hooks/useEditLock';
 import { useFormFields } from '../../../hooks/useFormFields';
 import { useRefreshingMutation } from '../../../hooks/useRefreshingMutation';
@@ -179,7 +180,7 @@ export function UserDetailPage() {
         {
           title: 'Enquiry History',
           tag: 'App screen: B-10, P-02',
-          rows: enq.map((e) => ({ key: e.id, title: e.propertyTitle, sub: relativeLong(e.createdAt), badges: [statusBadge(e.status)], onClick: () => navigate('/admin/enquiries/buy/' + e.id), actions: [{ label: 'View →', onClick: () => navigate('/admin/enquiries/buy/' + e.id) }] })),
+          rows: enq.map((e) => ({ key: e.id, title: e.propertyTitle, sub: relativeLong(e.createdAt), badges: [statusBadge(e.status, buyStatusLabel(e.status))], onClick: () => navigate('/admin/enquiries/buy/' + e.id), actions: [{ label: 'View →', onClick: () => navigate('/admin/enquiries/buy/' + e.id) }] })),
           empty: enq.length ? '' : loading(enqQ) ? 'Loading…' : enqQ.isError ? 'Could not load enquiries' : 'No enquiries yet',
         },
         {

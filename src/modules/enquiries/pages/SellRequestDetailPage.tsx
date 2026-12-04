@@ -212,23 +212,7 @@ export function SellRequestDetailPage() {
           ],
         },
         { title: "Seller's Description", text: r.description || 'No description provided by the seller.' },
-        {
-          title: 'Listing Analytics',
-          tag: 'App screen: SL-13',
-          subtitle: 'Stats visible to seller in their app dashboard',
-          cols: 3,
-          fields: [
-            { label: 'Total Views', value: r.metrics.views, strong: true },
-            { label: 'Enquiries', value: r.metrics.enquiryCount },
-            { label: 'Visits', value: r.metrics.visitCount },
-            { label: 'Saves', value: r.metrics.saveCount },
-          ],
-          banners: [
-            { text: '💡 Consider boosting this listing', tone: 'info', action: { label: 'Boost Listing →', onClick: () => navigate('/admin/tools/pricing') } },
-            r.photos.length ? null : { text: '📸 Add photos to increase views by 3x', tone: 'muted' },
-            r.askingPrice ? null : { text: '💰 Add price to attract more buyers', tone: 'muted' },
-          ],
-        },
+        /* Listing analytics (views, enquiries, saves) were removed: sellers no longer see listing stats. */
         wf.notes(),
       ]}
       side={[

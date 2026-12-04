@@ -134,7 +134,7 @@ export async function uploadPropertyMedia(id: string, files: File[], documentTyp
   files.forEach((f) => fd.append('files', f));
   fd.append('documentType', documentType);
   const data = asRaw(await apiRequest<Raw>(`/v1/admin/properties/${id}/media`, { method: 'POST', formData: fd }));
-  return mapProperty(asRaw(data.property ?? data));
+  return { property: mapProperty(asRaw(data.property ?? data)), pendingReview: num(data.pendingReview) ?? 0 };
 }
 
 /** POST /api/v1/admin/properties/bulk-upload (multipart `file`) */

@@ -42,8 +42,9 @@ const compact = <T,>(list?: Array<T | null | false | undefined>): T[] => (list |
 export function RecordDetailView(p: RecordDetailViewProps) {
   const navigate = useNavigate();
   const { isLg } = useViewport();
-  const maxW = p.maxW || (p.isPage ? '1600px' : '1100px');
-  const back = () => (window.history.length > 1 ? navigate(-1) : navigate(p.backPath || '/admin/overview'));
+  const maxW = p.maxW || (p.isPage ? '1600px' : '1400px');
+  /* React Router stamps `idx` on each entry it pushes; 0 means this tab opened straight onto the record (no in-app page to return to). */
+  const back = () => ((window.history.state as { idx?: number } | null)?.idx ? navigate(-1) : navigate(p.backPath || '/admin/overview'));
   const side = compact(p.side);
   const cols = p.single || !side.length ? 'minmax(0, 1fr)' : isLg ? 'minmax(0, 1fr) ' + (p.sideW || '340px') : 'minmax(0, 1fr)';
 
@@ -177,9 +178,8 @@ export function RecordDetailView(p: RecordDetailViewProps) {
               const done = current >= 0 && i < current;
               const cur = i === current && !p.stepsDim;
               const on = done || cur;
-              return (
-                <div key={st.value} className={styles.step}>
-                  {i > 0 && <span className={styles.stepLine} style={{ background: i <= current && current >= 0 ? '#2563eb' : '#e2e8f0' }} />}
+              const body = (
+                <>
                   <span
                     className={styles.stepDot}
                     style={{ background: on ? '#2563eb' : '#f1f5f9', color: on ? '#ffffff' : '#64748b', borderColor: on ? '#2563eb' : '#e2e8f0', boxShadow: cur ? '0 0 0 3px rgba(37,99,235,0.3)' : 'none' }}
@@ -187,6 +187,16 @@ export function RecordDetailView(p: RecordDetailViewProps) {
                     {on ? <Icon name="check" size={14} /> : String(i + 1)}
                   </span>
                   <span className={styles.stepLabel} style={{ color: cur ? '#2563eb' : done ? '#0f172a' : '#64748b', fontWeight: cur ? 600 : 400 }}>{st.label}</span>
+                </>
+              );
+              return (
+                <div key={st.value} className={styles.step}>
+                  {i > 0 && <span className={styles.stepLine} style={{ background: i <= current && current >= 0 ? '#2563eb' : '#e2e8f0' }} />}
+                  {st.path ? (
+                    <button type="button" className={styles.stepLink} title={'View all in ' + st.label} onClick={() => navigate(st.path!)}>{body}</button>
+                  ) : (
+                    body
+                  )}
                 </div>
               );
             })}

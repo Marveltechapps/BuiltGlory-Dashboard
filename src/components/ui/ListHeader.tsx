@@ -19,7 +19,8 @@ export interface ViewToggle {
 interface ListHeaderProps {
   title: string;
   count?: string;
-  search?: { value: string; onChange: (v: string) => void; placeholder: string };
+  /** `inheritLineHeight`: leave the input at the page's 1.5 line-height, as the Properties and Users toolbars do. */
+  search?: { value: string; onChange: (v: string) => void; placeholder: string; inheritLineHeight?: boolean };
   selects?: HeaderSelect[];
   toggle?: ViewToggle[];
   right?: ReactNode;
@@ -39,7 +40,7 @@ export function ListHeader({ title, count, search, selects, toggle, right, title
         {search && (
           <div className={styles.search}>
             <span className={styles.searchIcon}><Icon name="search" size={16} /></span>
-            <input type="search" className={styles.searchInput} value={search.value} onChange={(e) => search.onChange(e.target.value)} placeholder={search.placeholder} aria-label={search.placeholder} />
+            <input type="search" className={search.inheritLineHeight ? `${styles.searchInput} ${styles.searchInputInherit}` : styles.searchInput} value={search.value} onChange={(e) => search.onChange(e.target.value)} placeholder={search.placeholder} aria-label={search.placeholder} />
           </div>
         )}
         {(selects || []).map((s) => (

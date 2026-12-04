@@ -6,6 +6,18 @@
       "runtimeExecutable": "npm",
       "runtimeArgs": ["run", "dev"],
       "port": 5173
+    },
+    {
+      "name": "design-reference",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["C:/Users/lmbac/AppData/Local/Temp/claude/s/003224256968/scratchpad/tools/static.cjs", "C:/Users/lmbac/AppData/Local/Temp/claude/s/003224256968/scratchpad/d", "5180"],
+      "port": 5180
+    },
+    {
+      "name": "dashboard-compare",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["node_modules/vite/bin/vite.js", "--config", "C:/Users/lmbac/AppData/Local/Temp/claude/s/003224256968/scratchpad/tools/compare.vite.config.mjs"],
+      "port": 5175
     }
   ]
 }

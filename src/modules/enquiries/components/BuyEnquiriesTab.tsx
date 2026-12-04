@@ -12,6 +12,7 @@ import type { BuyEnquiry } from '../../../types/enquiries';
 import { useBuyEnquiries } from '../hooks/useEnquiries';
 import { EntityCards, type EntityCard } from './EntityCards';
 import { enqBadge, statusOptions, statusTabs, visitPrefLabel } from './enquiryHelpers';
+import styles from './Enquiries.module.css';
 
 const D = 864e5;
 
@@ -47,9 +48,8 @@ export function BuyEnquiriesTab() {
     cells: [
       { initials: initials(e.buyerName), title: e.buyerName, strong: true, sub: e.phone, icon: CONTACT_ICON[e.preferredContact], iconTitle: 'Prefers ' + e.preferredContact, flags: flagsOf(e), tags: e.userType !== 'resident' ? [badge(e.userType.toUpperCase(), 'indigo')] : [] },
       { title: e.propertyTitle, sub: price(e.propertyPrice) + ' · ' + typeLabel(e.propertyType), wrap: true },
-      { badges: [badge(interest(e)[0], interest(e)[1])] },
-      { title: visitPrefLabel(e), muted: true },
-      { badges: [enqBadge('buy', e.status)] },
+      { badges: [badge(interest(e)[0], interest(e)[1])], node: <span className={styles.visitPref}>{visitPrefLabel(e)}</span> },
+      { badges: [enqBadge('buy', e.status)], wrapBadges: true },
       assignee(e) ? { title: assignee(e) } : { title: '⚠️ Unassigned', color: '#c2410c', strong: true },
       { title: relativeLong(e.createdAt), muted: true },
       {
@@ -102,7 +102,7 @@ export function BuyEnquiriesTab() {
         <EntityCards cards={cards} />
       ) : (
         <DataTable
-          columns={['Buyer', 'Property', 'Interest', 'Preferred Visit', 'Status', 'Assigned To', 'Submitted', 'Actions']}
+          columns={['Buyer', 'Property', 'Interest & visit', 'Status', 'Assigned To', 'Submitted', 'Actions']}
           rows={rows}
           state={state}
           minWidth="1120px"

@@ -7,6 +7,8 @@
 .search { position: relative; width: 256px; max-width: 100%; }
 .searchIcon { position: absolute; left: 10px; top: 50%; display: inline-flex; transform: translateY(-50%); color: var(--color-muted); }
 .searchInput { height: 36px; width: 100%; border-radius: 8px; border: 1px solid var(--color-border); background: #ffffff; padding: 0 12px 0 34px; font-size: 14px; line-height: 20px; outline: none; }
+/* Properties and Users toolbars leave line-height unset in the design (inherits 1.5). */
+.searchInputInherit { line-height: 1.5; }
 .searchInput:focus { border-color: #2563eb; box-shadow: var(--focus-ring); }
 .select { height: 36px; border-radius: 8px; border: 1px solid var(--color-border); background: #ffffff; padding: 0 8px; font-size: 14px; line-height: 20px; }
 .toggle { display: flex; overflow: hidden; border-radius: 8px; border: 1px solid var(--color-border); background: #ffffff; }

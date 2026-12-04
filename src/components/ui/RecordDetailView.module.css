@@ -32,5 +32,7 @@
 .stepLine { position: absolute; top: 11px; right: 50%; width: 100%; height: 2px; }
 .stepDot { position: relative; z-index: 1; display: flex; width: 24px; height: 24px; align-items: center; justify-content: center; border-radius: 9999px; font-size: 11px; font-weight: 600; border: 1px solid; }
 .stepLabel { text-align: center; font-size: 11px; line-height: 14px; }
+.stepLink { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; border-radius: 6px; transition: opacity 150ms; }
+.stepLink:hover { opacity: 0.75; }
 .grid { display: grid; align-items: start; gap: 16px; }
 .col { display: flex; min-width: 0; flex-direction: column; gap: 16px; }

@@ -3,6 +3,7 @@ import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { findSection, findTab, OVERVIEW } from '../../constants/nav';
 import { allowedSections } from '../../constants/permissions';
+import { ChangeTag } from '../../components/ui/ChangeTag';
 import { Icon } from '../../components/ui/Icon';
 import { Skeleton } from '../../components/ui/Skeleton';
 import { useOnlineStatus } from '../../hooks/useDomUtils';
@@ -168,6 +169,7 @@ export function AdminLayout() {
                 {tabs.map((t) => (
                   <Link key={t.path} to={t.path} className={[styles.tab, t.path === pathname ? styles.tabActive : ''].join(' ')} aria-current={t.path === pathname ? 'page' : undefined}>
                     {t.label}
+                    {t.tag && <ChangeTag kind={t.tag} compact className={styles.tabTag} />}
                   </Link>
                 ))}
               </nav>
