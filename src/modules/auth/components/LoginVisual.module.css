@@ -11,7 +11,7 @@
 .captionRow { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
 .captionTitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; line-height: 24px; font-weight: 600; color: #ffffff; }
 .captionPlace { margin-top: 2px; display: flex; align-items: center; gap: 4px; min-width: 0; font-size: 14px; line-height: 20px; color: rgba(219, 234, 254, 0.8); }
-.captionPrice { flex-shrink: 0; font-size: 18px; line-height: 28px; font-weight: 700; color: #fcd34d; }
+.captionPrice { flex-shrink: 0; font-size: 18px; line-height: 28px; font-weight: 700; color: #ffd230; }
 .dots { display: flex; align-items: center; gap: 8px; padding: 0 20px 16px; }
 .dot { position: relative; height: 6px; flex: 1; overflow: hidden; border-radius: 9999px; background: rgba(255, 255, 255, 0.2); outline: none; }
 .dot:focus-visible { box-shadow: 0 0 0 2px #ffffff; }

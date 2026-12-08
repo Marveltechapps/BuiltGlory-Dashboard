@@ -1,896 +1,1123 @@
-import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { useNavigate, useParams } from 'react-router-dom';
-import { checksDone, checksSection } from '../../../components/detail/checks';
-import { detailStateOf } from '../../../components/detail/detailState';
-import { legalSection, SELLER_LEGAL, type LegalState } from '../../../components/detail/legalChecklist';
-import { methodLabel, payForm, payValid, printReceipt } from '../../../components/detail/payment';
-import { btn, personSection } from '../../../components/detail/sections';
-import { useFormModal } from '../../../components/ui/FormModal';
-import { RecordDetailView } from '../../../components/ui/RecordDetailView';
-import { ACQ_STAGES } from '../../../constants/labels';
-import { STAGE_DOT } from '../../../constants/pipeline';
-import { SLOTS } from '../../../constants/enquiries';
-import { useEditLock } from '../../../hooks/useEditLock';
-import { useFormFields } from '../../../hooks/useFormFields';
-import { useRefreshingMutation } from '../../../hooks/useRefreshingMutation';
-import { useSalesTeam } from '../../../hooks/useTeam';
-import { useWorkflowSections } from '../../../hooks/useWorkflowSections';
-import { callPhone } from '../../../lib/contact';
-import { acqStage, badge, date, price, relativeLong, shortId, statusLabel, todayIso, typeLabel } from '../../../lib/format';
-import { arr, asRaw, num, str, type Raw } from '../../../lib/raw';
-import { imageFileError, uploadPublicImage } from '../../../lib/uploads';
-import { formatApiError } from '../../../lib/apiClient';
-import mediaStyles from '../../properties/components/Properties.module.css';
-import { convertAcquisitionToProperty, getAcquisition, updateAcquisition, updateAcquisitionSection, updateAcquisitionStage, type AcquisitionSection } from '../../../services/acquisitions';
-import { updateProperty, updatePropertyStatus } from '../../../services/properties';
-import { sendPush, uploadProof } from '../../../services/workflow';
-import { askConfirm, openCompose, toast } from '../../../store/uiStore';
-import type { SectionSpec } from '../../../types/detail';
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import {
+  AlertCircle,
+  Building2,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Mail,
+  MessageCircle,
+  Phone,
+  Settings,
+  X,
+} from 'lucide-react'
+import { Badge } from '@/components/base/badge'
+import { Button } from '@/components/base/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/base/card'
+import {
+  formatPrice,
+  getStageColor,
+  getStageLabel,
+  type Acquisition,
+  type AcquisitionPriority,
+  type AcquisitionStage,
+  getAdminAcquisition,
+  updateAdminAcquisition,
+  updateAdminAcquisitionStage,
+} from '@/api/adminAcquisitions'
+import { formatAdminApiError, readAdminSession } from '@/api/admin'
+import { useAdminPolling, useFormEditingActive } from '@/hooks/useAdminPolling'
+import { canTransitionAcquisition, requiredText } from '@/lib/pipelineWorkflow'
+import { getAdminSalesTeam, type SalesPerson } from '@/api/adminEnquiries'
+import { SentMessagesCard } from '@/components/admin/SentMessagesCard'
+import { cn } from '@/lib/utils'
+import {
+  claimConcurrentEditing,
+  getConcurrentEditingWarning,
+  releaseConcurrentEditing,
+} from '@/lib/edgeCases'
+import {
+  DEFAULT_SENT_BY,
+  formatMessageTimeAgo,
+  loadMessages,
+  logMessage,
+  messageToActivityText,
+  openEmail,
+  openWhatsApp,
+  type SentMessage,
+} from '@/lib/messageLog'
+import { handleCall, resolveAcquisitionPropertyPath } from '@/lib/adminActions'
+import { PendingReviewStage } from './stages/PendingReviewStage'
+import { SiteInspectionStage } from './stages/SiteInspectionStage'
+import { ValuationStage } from './stages/ValuationStage'
+import { NegotiationStage } from './stages/NegotiationStage'
+import { TokenToSellerStage } from './stages/TokenToSellerStage'
+import { DocumentationStage } from './stages/DocumentationStage'
+import { SellerPayoutStage } from './stages/SellerPayoutStage'
+import { AcquiredStage } from './stages/AcquiredStage'
+import { RejectedStage } from './stages/RejectedStage'
+import { OnHoldStage } from './stages/OnHoldStage'
 
-const TAB: Record<string, string> = { pending_review: 'pending', site_inspection: 'inspection', valuation: 'valuation', negotiation: 'negotiation', token_to_seller: 'token', documentation: 'documentation', seller_payout: 'payout', acquired: 'acquired', rejected: 'rejected', on_hold: 'on-hold' };
-/** Step tracker: each step links to its pipeline tab. */
-const FLOW = ACQ_STAGES.slice(0, 7).map(([value, label]) => ({ value, label, path: '/admin/acquisition/' + TAB[value] }));
-const REVIEW = ['Photos reviewed', 'Price is reasonable for locality', 'Ownership documents present', 'Seller identity verified', 'Location verified on map'];
-const PREACQ = ['All documents verified', 'Payment proof uploaded', 'Seller confirmation received', 'Legal clearance confirmed', 'Property handover scheduled'];
-const ADV_CHECKS = ['Registration Records verified', 'Revenue Records verified', 'Approvals & Planning verified', 'Tax & Utility Records verified', 'Loan & Encumbrance verified', 'Court Records verified', 'Government Acquisition Records verified', 'Ownership type documents verified'];
-const LEGAL_GATES: Array<[string, string]> = [
-  ['ownership_verified', 'Ownership verified'],
-  ['encumbrance_clear', 'Encumbrance clear'],
-  ['tax_clear', 'Tax clear'],
-  ['litigation_clear', 'Litigation clear'],
-  ['approvals_verified', 'Approvals verified'],
-];
-const REJECT_REASONS = ['Price too high', 'Poor condition', 'Location not suitable', 'Incomplete info', 'Duplicate', 'Other'];
+const PIPELINE_STAGES: AcquisitionStage[] = [
+  'pending_review',
+  'site_inspection',
+  'valuation',
+  'negotiation',
+  'token_to_seller',
+  'documentation',
+  'seller_payout',
+  'acquired',
+]
 
-export function AcquisitionDetailPage() {
-  const { id = '' } = useParams();
-  const navigate = useNavigate();
-  const f = useFormFields();
-  const modal = useFormModal();
-  const [stageBanner, setStageBanner] = useState<string | null>(null);
-  const [sitePhotos, setSitePhotos] = useState<File[]>([]);
-  const q = useQuery({ queryKey: ['acquisition', id], queryFn: ({ signal }) => getAcquisition(id, signal), retry: false });
-  const a = q.data;
-  const { team, nameOf } = useSalesTeam();
-  const wf = useWorkflowSections('acquisition', id, f, a?.createdAt);
-  const lock = useEditLock('acquisition', id);
-  const run = useRefreshingMutation((fn: () => Promise<unknown>) => fn(), [['acquisition', id], ['acquisitions']]);
+const STAGE_ROUTE_MAP: Record<AcquisitionStage, string> = {
+  pending_review: '/admin/acquisition/pending',
+  site_inspection: '/admin/acquisition/inspection',
+  valuation: '/admin/acquisition/valuation',
+  negotiation: '/admin/acquisition/negotiation',
+  token_to_seller: '/admin/acquisition/token',
+  documentation: '/admin/acquisition/documentation',
+  seller_payout: '/admin/acquisition/payout',
+  acquired: '/admin/acquisition/acquired',
+  rejected: '/admin/acquisition/rejected',
+  on_hold: '/admin/acquisition/on-hold',
+}
 
-  const state = detailStateOf(q);
-  if (state !== 'ok' || !a) return <RecordDetailView state={state} onRetry={() => void q.refetch()} backPath="/admin/acquisition/all" />;
+const REJECT_REASONS = [
+  'Price too high',
+  'Poor condition',
+  'Location not suitable',
+  'Incomplete info',
+  'Duplicate',
+  'Other',
+]
 
-  const today = todayIso();
-  const stage = a.stage;
-  const label = acqStage(stage);
-  const idx = FLOW.findIndex((x) => x.value === stage);
-  const first = a.sellerName.split(' ')[0];
-  const entity = { type: 'acquisition' as const, id: a.id };
-  const doc = a.documentation;
-  const wfd = asRaw(doc.workflow);
-  const val = a.valuation;
-  const ins = asRaw(val.siteInspection);
-  const rep = ins.report ? asRaw(ins.report) : null;
-  const offers = arr(a.negotiation.offers).map((o) => asRaw(o));
-  const tok = a.token;
-  const tokPay = asRaw(tok.payment);
-  const tokPaid = tok.paid === true || num(tokPay.amount) != null;
-  const tokAmount = num(tokPay.amount ?? tok.amount) ?? 0;
-  const pay = a.payout;
-  const payDone = pay.completed === true;
-  const assigned = nameOf(a.assignedTo, a.assignedName) || a.assignedName;
-  const days = a.daysInStage;
-  const offerAmt = a.builtgloryOffer || 0;
+function getInitials(name: string) {
+  return name
+    .split(' ')
+    .map((n) => n[0])
+    .filter(Boolean)
+    .slice(0, 2)
+    .join('')
+    .toUpperCase()
+}
 
-  const exec = (fn: () => Promise<unknown>, msg?: string) => run.mutateAsync(fn).then(() => { if (msg) toast(msg); });
-  const move = (to: string, extra: Raw = {}, msg?: string) =>
-    exec(() => updateAcquisitionStage(a.id, to, extra)).then(() => {
-      setStageBanner(acqStage(to));
-      toast(msg || 'Stage updated to ' + acqStage(to));
-    });
-  const section = (s: AcquisitionSection, data: Raw, extra: Raw = {}, msg?: string) => exec(() => updateAcquisitionSection(a.id, s, data, extra), msg);
-  const saveDoc = (patch: Raw, msg?: string) => exec(() => updateAcquisition(a.id, { documentation: { ...doc, ...patch } }), msg);
-  const saveWf = (patch: Raw, msg?: string) => saveDoc({ workflow: { ...wfd, ...patch } }, msg);
-  const msgSeller = (ch: 'whatsapp' | 'email', body?: string) => openCompose({ channel: ch, name: a.sellerName, to: ch === 'email' ? a.sellerEmail : a.sellerPhone, entity, body, property: a.title });
-  const notifySeller = (title: string, body: string) => (a.sellerId ? sendPush('acquisition', a.id, { userId: a.sellerId, audience: 'seller', notificationId: 'N-02', template: { title, body } }).catch(() => null) : Promise.resolve(null));
-  const next = (actions: SectionSpec['actions'], note?: SectionSpec['banners']): SectionSpec => ({ key: 'next', title: 'Next Step', tone: 'next', stack: true, banners: note || [], actions });
+function formatCreatedDate(iso: string) {
+  return new Date(iso).toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  })
+}
 
-  const reject = (title?: string, preset?: string) =>
-    modal.open({
-      title: title || '❌ Reject This Property',
-      fields: [
-        { key: 'reason', label: 'Select reason', type: 'select', options: REJECT_REASONS, required: true, default: preset || '', reqMsg: 'Select a reason' },
-        { key: 'notes', label: 'Notes', type: 'textarea' },
-        { key: 'notify', label: 'Notify seller', type: 'checkbox', default: true },
-      ],
-      submit: 'Confirm Reject',
-      tone: 'destructive',
-      onSubmit: async (v) => {
-        await updateAcquisitionStage(a.id, 'rejected', { rejectionReason: String(v.reason), notes: String(v.notes || ''), reason: String(v.reason) });
-        await updateAcquisition(a.id, { documentation: { ...doc, workflow: { ...wfd, rejectedStage: stage, sellerNotified: !!v.notify } } });
-        if (v.notify) await notifySeller('Listing update', 'We are unable to proceed with ' + a.title + ' at this time.');
-        void q.refetch();
-        setStageBanner(acqStage('rejected'));
-        toast('❌ Property rejected');
-      },
-    });
-  const hold = () =>
-    modal.open({
-      title: '⏸️ Put On Hold',
-      fields: [{ key: 'reason', label: 'Reason (required)', placeholder: 'Why is this on hold?', required: true }, { key: 'notes', label: 'Notes', type: 'textarea' }],
-      submit: 'Put On Hold',
-      onSubmit: async (v) => {
-        await updateAcquisitionStage(a.id, 'on_hold', { onHoldReason: String(v.reason), notes: String(v.notes || '') });
-        await updateAcquisition(a.id, { documentation: { ...doc, workflow: { ...wfd, prevStage: stage } } });
-        void q.refetch();
-        setStageBanner(acqStage('on_hold'));
-        toast('⏸️ Put on hold');
-      },
-    });
+function PriorityBadge({ priority }: { priority: AcquisitionPriority }) {
+  if (priority === 'urgent') return <Badge variant="red">Urgent</Badge>
+  if (priority === 'high') return <Badge variant="orange">High</Badge>
+  return null
+}
 
-  const main: Array<SectionSpec | null> = [];
-  const photos = a.photos;
+function DetailSkeleton() {
+  return (
+    <div className="mx-auto max-w-[1400px] animate-pulse space-y-6 px-4 py-6">
+      <div className="h-4 w-72 rounded bg-muted" />
+      <div className="h-8 w-96 rounded bg-muted" />
+      <div className="h-4 w-64 rounded bg-muted" />
+      <div className="h-10 w-full max-w-lg rounded bg-muted" />
+      <div className="h-24 rounded-xl bg-muted" />
+      <div className="flex gap-6">
+        <div className="h-64 flex-1 rounded-xl bg-muted" />
+        <div className="h-96 w-full max-w-full rounded-xl bg-muted lg:w-[320px]" />
+      </div>
+    </div>
+  )
+}
 
-  if (stage === 'pending_review') {
-    const review = asRaw(wfd.reviewChecklist);
-    const done = checksDone(REVIEW, review);
-    main.push(
-      {
-        title: 'Listing Details',
-        fields: [
-          { label: 'Title', value: a.title, strong: true },
-          { label: 'Type', value: typeLabel(a.type) },
-          { label: 'Asking Price', value: price(a.askingPrice), strong: true },
-          { label: 'Location', value: a.location },
-          { label: 'Source', value: a.sellRequestId ? 'Sell request' : a.createdFrom === 'manual' ? 'Manually created' : 'App submission' },
-        ],
-        actions: a.sellRequestId ? [btn('View Sell Request →', () => navigate('/admin/enquiries/sell/' + a.sellRequestId), 'link')] : [],
-      },
-      {
-        title: 'Property Photos',
-        tag: 'App: SL-05',
-        images: photos,
-        empty: photos.length ? '' : 'No photos submitted',
-        actions: photos.length ? [] : [btn('Request Photos', () => msgSeller('whatsapp', 'Hi ' + first + ', please upload photos of ' + a.title + '.'))],
-      },
-      {
-        title: 'Media & Documents',
-        fields: [
-          { label: 'Video Walkthrough', value: str(asRaw(a.propertyDetails.media).videoUrl) ? 'Uploaded' : 'Not uploaded' },
-          { label: 'Drone / Aerial View', value: str(asRaw(a.propertyDetails.media).droneVideoUrl) ? 'Uploaded' : 'Not uploaded' },
-          { label: '3D Virtual Tour', value: str(asRaw(a.propertyDetails.media).tourUrl3D) ? 'Uploaded' : 'Not uploaded' },
-          { label: 'Floor Plan', value: str(asRaw(a.propertyDetails.media).floorPlanUrl) ? 'Uploaded' : 'Not uploaded' },
-        ],
-        banners: [
-          a.sellerType === 'nri' && !str(asRaw(a.propertyDetails.media).tourUrl3D) ? { text: '⚠️ NRI property without virtual tour — request from seller', tone: 'warn' } : null,
-          !str(asRaw(a.propertyDetails.media).floorPlanUrl) ? { text: 'No floor plan — consider requesting from seller', tone: 'muted' } : null,
-        ],
-      },
-      {
-        title: 'Seller Verification',
-        fields: [{ label: 'Seller', value: a.sellerName }, { label: 'KYC status', value: statusLabel(a.sellerKycStatus) }],
-        actions: a.sellerId ? [btn('View History', () => navigate('/admin/users/' + a.sellerId))] : [],
-      },
-      checksSection('Review Checklist', REVIEW, review, (nextState) => void saveWf({ reviewChecklist: nextState }), 'Check before deciding · ' + done + '/' + REVIEW.length),
-      next([
-        btn('✅ Accept — Schedule Inspection', () =>
-          modal.open({
-            title: 'Schedule Site Inspection',
-            banners: done < REVIEW.length ? [{ text: 'Review checklist incomplete — proceed anyway?', tone: 'warn' }] : [],
-            formCols: 2,
-            fields: [
-              { key: 'by', label: 'Inspector name', required: true },
-              { key: 'date', label: 'Date', type: 'date', min: today, required: true },
-              { key: 'time', label: 'Time', type: 'select', options: SLOTS, default: '11:00 AM' },
-              { key: 'notes', label: 'Notes', type: 'textarea' },
-            ],
-            validate: (v) => ({ date: String(v.date) < today ? 'Date is in the past' : '' }),
-            submit: done < REVIEW.length ? 'Confirm & Move to Inspection' : 'Move to Inspection',
-            onSubmit: (v) => move('site_inspection', { valuation: { ...val, siteInspection: { inspector: v.by, date: v.date, time: v.time, notes: v.notes || '' } } }, '📅 Inspection scheduled'),
-          }), 'green'),
-        btn('📝 Request More Info from Seller (WhatsApp)', () => msgSeller('whatsapp', 'Hi ' + first + ', we need a few more details about ' + a.title + ' to continue the review.')),
-        btn('📝 Request More Info from Seller (Email)', () => msgSeller('email', 'Hi ' + first + ',\n\nWe need a few more details about ' + a.title + '.')),
-        btn('❌ Reject This Property', () => reject(), 'red'),
-      ]),
-    );
-  }
+const ACQ_STAGE_PATHS: Record<string, string> = {
+  pending_review: '/admin/acquisition/pending',
+  site_inspection: '/admin/acquisition/inspection',
+  valuation: '/admin/acquisition/valuation',
+  negotiation: '/admin/acquisition/negotiation',
+  token_to_seller: '/admin/acquisition/token',
+  documentation: '/admin/acquisition/documentation',
+  seller_payout: '/admin/acquisition/payout',
+  acquired: '/admin/acquisition/acquired',
+}
 
-  if (stage === 'site_inspection') {
-    const insDate = str(ins.date);
-    const overdue = insDate && insDate < today && !rep;
-    const saveIns = (patch: Raw, msg?: string) => section('valuation', { ...val, siteInspection: { ...ins, ...patch } }, {}, msg);
-    main.push(
-      {
-        title: 'Inspection Schedule',
-        fields: [
-          { label: 'Inspector', value: str(ins.inspector) || assigned },
-          { label: 'Scheduled', value: insDate ? date(insDate + 'T12:00:00') + ', ' + str(ins.time) : 'Not scheduled' },
-          { label: 'Notes', value: str(ins.notes) },
-        ],
-        banners: overdue ? [{ text: '⚠️ Inspection overdue — reschedule or mark completed', tone: 'error' }] : [],
-        actions: [
-          btn('Reschedule', () =>
-            modal.open({
-              title: 'Reschedule inspection',
-              fields: [{ key: 'date', label: 'Date', type: 'date', min: today, required: true }, { key: 'time', label: 'Time', type: 'select', options: SLOTS, default: '11:00 AM' }],
-              onSubmit: (v) => saveIns({ date: v.date, time: v.time }, '📅 Inspection rescheduled'),
-            })),
-          btn('Cancel', () => reject('Cancel inspection'), 'red'),
-        ],
-      },
-      {
-        title: 'Expected Specifications',
-        subtitle: 'Verify seller-submitted details on site',
-        fields: [
-          { label: 'Type', value: typeLabel(a.type) },
-          { label: 'Asking', value: price(a.askingPrice) },
-          { label: 'Location', value: a.location },
-          ...Object.entries(asRaw(a.propertyDetails.specifications)).slice(0, 6).map(([k, v]) => ({ label: statusLabel(k.replace(/([A-Z])/g, ' $1')), value: str(v) })),
-        ],
-      },
-      !ins.completed && !rep
-        ? { title: 'Inspection Report', banners: [{ text: '🔒 Locked until inspection is completed', tone: 'muted' }], actions: [btn('Mark Inspection Complete', () => void saveIns({ completed: true, completedAt: new Date().toISOString() }, 'Inspection completed'), 'primary')] }
-        : rep
-          ? {
-              title: 'Inspection Report',
-              banners: [{ text: '✅ Report saved', tone: 'success' }],
-              fields: [
-                { label: 'Overall Condition', value: str(rep.condition) },
-                { label: 'Structural Issues', value: str(rep.structural) },
-                { label: 'Repair cost', value: num(rep.repairCost) ? price(num(rep.repairCost)) : '—' },
-                { label: 'Recommendation', value: str(rep.recommendation) },
-                { label: 'Site photos', value: (arr(rep.photoUrls).length || num(rep.photos) || 0) + ' uploaded' },
-              ],
-              images: arr(rep.photoUrls).map((u) => str(u)).filter(Boolean),
-              text: str(rep.notes),
-              actions: [btn('Edit report', () => void saveIns({ report: null, completed: true }))],
-            }
-          : {
-              title: 'Inspection Report',
-              form: [
-                f.inp('r.cond', 'Overall Condition', { type: 'select', options: ['Excellent', 'Good', 'Fair', 'Poor'], required: true }),
-                f.inp('r.struct', 'Structural Issues Found?', { type: 'select', options: ['No', 'Yes'], default: 'No' }),
-                f.str('r.struct') === 'Yes' ? f.inp('r.repair', 'Estimated repair cost (₹)', { type: 'number', required: true }) : null,
-                f.inp('r.rec', 'Your Recommendation', { type: 'select', options: ['Proceed ✅', 'Proceed with Caution ⚠️', 'Recommend Reject ❌'], required: true }),
-                f.inp('r.notes', 'Condition notes', { type: 'textarea' }),
-              ],
-              custom: (
-                <div className={mediaStyles.mediaPick}>
-                  <label className={mediaStyles.fileBtn}>
-                    Upload site photos
-                    <input
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp"
-                      multiple
-                      hidden
-                      onChange={(e) => {
-                        const files = Array.from(e.target.files || []);
-                        const bad = files.map(imageFileError).find(Boolean);
-                        if (bad) toast(bad);
-                        else setSitePhotos((cur) => [...cur, ...files].slice(0, 20));
-                        e.target.value = '';
-                      }}
-                    />
-                  </label>
-                  {sitePhotos.length > 0 && <p className={mediaStyles.panelNote}>{sitePhotos.length} photo{sitePhotos.length === 1 ? '' : 's'} ready. <button type="button" onClick={() => setSitePhotos([])}>Clear</button></p>}
-                </div>
-              ),
-              actions: [
-                btn('Save Inspection Report', () => {
-                  const req: Record<string, string> = { 'r.cond': 'Overall condition is required', 'r.rec': 'Recommendation is required' };
-                  if (f.str('r.struct') === 'Yes') req['r.repair'] = 'Estimated repair cost (₹) is required';
-                  if (!f.need(req)) return;
-                  if (!sitePhotos.length) return toast('Upload at least one site photo before saving the report.');
-                  void (async () => {
-                    try {
-                      const photoUrls = await Promise.all(sitePhotos.map((file) => uploadPublicImage(file, { ownerType: 'acquisition', ownerId: a.id }, 'site_photo')));
-                      await saveIns(
-                        { report: { condition: f.str('r.cond'), structural: f.str('r.struct') || 'No', repairCost: Number(f.str('r.repair')) || 0, photos: photoUrls.length, photoUrls, recommendation: f.str('r.rec'), notes: f.str('r.notes') } },
-                        '✅ Inspection report saved',
-                      );
-                      setSitePhotos([]);
-                      f.clear('r.');
-                    } catch (err) {
-                      toast('⚠️ ' + formatApiError(err));
-                    }
-                  })();
-                }, 'primary'),
-              ],
-            },
-      next(
-        [
-          btn('✅ Move to Valuation', () => {
-            if (!rep) return toast('Save the inspection report first');
-            if (str(rep.recommendation).includes('Reject')) askConfirm({ title: 'Recommendation is reject', message: 'Recommendation is reject. Proceed to valuation anyway?', confirmLabel: 'Proceed', onConfirm: () => move('valuation') });
-            else void move('valuation');
-          }, 'green', { disabled: !rep }),
-          btn('❌ Reject — Poor Condition', () => reject('❌ Reject — Poor Condition', 'Poor condition'), 'red'),
-        ],
-        rep && str(rep.recommendation).includes('Caution') ? [{ text: '⚠️ Inspector recommends proceeding with caution', tone: 'warn' }] : [],
-      ),
-    );
-  }
-
-  if (stage === 'valuation') {
-    const saved = num(val.marketValue) != null;
-    const mv = num(val.marketValue) ?? 0;
-    const gapPct = offerAmt ? ((a.askingPrice - offerAmt) / a.askingPrice) * 100 : 0;
-    main.push(
-      { title: 'Inspection Summary', fields: rep ? [{ label: 'Condition', value: str(rep.condition) }, { label: 'Structural issues', value: str(rep.structural) }, { label: 'Repair cost', value: num(rep.repairCost) ? price(num(rep.repairCost)) : '—' }] : [], empty: rep ? '' : 'No inspection report found' },
-      saved
-        ? {
-            title: 'Property Valuation',
-            banners: [{ text: '✅ Valuation saved by ' + (str(val.valuedBy) || 'Admin') + (str(val.valuationDate) ? ' on ' + date(str(val.valuationDate)) : ''), tone: 'success' }],
-            fields: [{ label: 'Current Market Value', value: price(mv), strong: true }, { label: "Builtglory's Offer Price", value: offerAmt ? price(offerAmt) : '—', strong: true, color: '#15803d' }, { label: 'Comparables', value: str(val.comparables) }],
-            text: str(val.notes),
-            actions: [btn('Edit valuation', () => { f.set('v.by', str(val.valuedBy)); f.set('v.market', String(mv)); f.set('v.offer', String(offerAmt || '')); f.set('v.edit', true); })],
-          }
-        : null,
-      !saved || f.val<boolean>('v.edit', false)
-        ? {
-            title: saved ? 'Edit Valuation' : 'Property Valuation',
-            form: [
-              f.inp('v.by', 'Valued by', { required: true }),
-              f.inp('v.date', 'Valuation date', { type: 'date', required: true, max: today, default: today }),
-              f.inp('v.market', 'Current Market Value (₹)', { type: 'number', required: true }),
-              f.inp('v.offer', "Builtglory's Offer Price (₹)", { type: 'number', required: true, hint: 'What Builtglory is willing to pay' }),
-              f.inp('v.comps', 'Comparable properties'),
-              f.inp('v.notes', 'Valuation notes', { type: 'textarea' }),
-            ],
-            actions: [
-              btn('Save Valuation', () => {
-                if (!f.need({ 'v.by': 'Valued by is required', 'v.market': 'Market value is required', 'v.offer': 'Offer price is required' })) return;
-                const d = f.str('v.date', today);
-                if (d > today) return void f.fail('v.date', 'Valuation date cannot be in the future');
-                void section('valuation', { ...val, valuedBy: f.str('v.by'), valuationDate: d, marketValue: Number(f.str('v.market')), builtgloryValuation: Number(f.str('v.offer')), comparables: f.str('v.comps'), notes: f.str('v.notes') }, { builtgloryOffer: Number(f.str('v.offer')) }, '✅ Valuation saved').then(() => f.clear('v.'));
-              }, 'primary'),
-            ],
-          }
-        : null,
-      {
-        title: 'Price Analysis',
-        cols: 3,
-        fields: [{ label: 'Asking Price', value: price(a.askingPrice), strong: true }, { label: 'Market Value', value: mv ? price(mv) : '—', strong: true }, { label: 'BG Offer', value: offerAmt ? price(offerAmt) : '—', strong: true, color: '#15803d' }],
-        banners: offerAmt
-          ? [offerAmt < a.askingPrice ? { text: '✅ Great deal — offer below asking price (' + gapPct.toFixed(1) + '% gap)', tone: 'success' } : { text: 'Offer exceeds asking — great acquisition opportunity', tone: 'info' }, gapPct > 25 ? { text: '🚫 Very large gap — likely to reject', tone: 'error' } : null]
-          : [],
-      },
-      next([
-        btn('💬 Start Negotiation with Seller', () => (saved ? void move('negotiation', { negotiation: { ...a.negotiation, offers: [{ amount: offerAmt, by: 'Builtglory', status: 'active', notes: 'Initial offer', offeredAt: new Date().toISOString() }] } }) : toast('Save the valuation first')), 'green', { disabled: !saved }),
-        btn('❌ Reject — Price Gap Too Large', () => reject('❌ Reject — Price Gap Too Large', 'Price too high'), 'red'),
-      ]),
-    );
-  }
-
-  if (stage === 'negotiation') {
-    const lastSeller = [...offers].reverse().find((o) => o.by === 'Seller');
-    const lastAny = offers[offers.length - 1];
-    const dl = str(wfd.negotiationDeadline);
-    const dlPassed = !!dl && dl < today;
-    /* Two steps: enter the final price, then review the summary before it is locked. */
-    const reviewPrice = (agreed: number) => {
-      const discountPct = a.askingPrice ? ((a.askingPrice - agreed) / a.askingPrice) * 100 : 0;
-      const lastOffer = lastAny ? num(lastAny.amount) : undefined;
-      modal.open({
-        title: 'Confirm Final Price',
-        subtitle: 'Review the negotiated price. Once confirmed, it is locked and the deal moves to Token to Seller.',
-        info: [
-          { label: 'Seller asking price', value: price(a.askingPrice) },
-          ...(lastOffer != null ? [{ label: 'Last offer', value: price(lastOffer) }] : []),
-          { label: 'Discount', value: discountPct.toFixed(1) + '% · ' + price(Math.max(0, a.askingPrice - agreed)), color: discountPct > 20 ? '#dc2626' : undefined },
-          { label: 'Final agreed price', value: price(agreed), strong: true, color: '#15803d' },
-        ],
-        banners: discountPct > 20 ? [{ text: 'Large discount — confirm management approval before proceeding', tone: 'error' }] : [],
-        submit: 'Confirm Price ' + price(agreed),
-        tone: 'green',
-        onSubmit: () => move('token_to_seller', { agreedPrice: agreed, negotiation: { ...a.negotiation, agreedPrice: agreed } }, '🎉 Deal agreed at ' + price(agreed)),
-        extraActions: [{ label: 'Edit Price', onClick: () => confirmDeal(agreed) }],
-      });
-    };
-    const confirmDeal = (initial?: number) =>
-      modal.open({
-        title: 'Review & Confirm Price',
-        fields: [
-          { key: 'price', label: 'Final agreed price (₹)', type: 'number', required: true, default: String(initial ?? num((lastSeller || lastAny)?.amount) ?? (offerAmt || '')) },
-          { key: 'mgmt', label: 'Management approval obtained', type: 'checkbox' },
-        ],
-        validate: (v) => ({ mgmt: Number(v.price) < a.askingPrice * 0.8 && !v.mgmt ? 'Large discount — get management approval' : '' }),
-        submit: 'Review Price →',
-        tone: 'green',
-        // The modal closes once this returns, so the review opens on the next tick.
-        onSubmit: (v) => void window.setTimeout(() => reviewPrice(Number(v.price)), 0),
-      });
-    main.push(
-      { title: 'Negotiation Overview', cols: 3, fields: [{ label: 'Asking', value: price(a.askingPrice), strong: true }, { label: 'BG Offer', value: offerAmt ? price(offerAmt) : '—', strong: true, color: '#15803d' }, { label: 'Gap', value: offerAmt ? price(a.askingPrice - offerAmt) : '—', strong: true, color: '#c2410c' }] },
-      {
-        title: 'Offer History',
-        rows: offers.map((o, i) => ({
-          key: String(i),
-          title: price(num(o.amount)) + ' · ' + str(o.by),
-          sub: (str(o.notes) || '') + (o.offeredAt ? ' · ' + relativeLong(str(o.offeredAt)) : ''),
-          badges: [badge(statusLabel(str(o.status, 'active')), str(o.status) === 'accepted' ? 'green' : str(o.status) === 'rejected' ? 'red' : str(o.status) === 'countered' ? 'purple' : 'orange'), (num(o.amount) ?? 0) > a.askingPrice ? badge('Above asking price', 'orange') : null],
-        })),
-        empty: offers.length ? '' : "No offers yet — Start with Builtglory's initial offer",
-        banners: [offers.length >= 5 ? { text: 'Many offers exchanged — consider making a final offer', tone: 'warn' } : null, lastSeller && (num(lastSeller.amount) ?? 0) > a.askingPrice ? { text: 'Seller increased price above original asking', tone: 'warn' } : null],
-        form: [
-          f.inp('o.amt', 'Amount (₹)', { type: 'number', required: true }),
-          f.inp('o.by', 'Offered by', { type: 'select', options: ['Builtglory', 'Seller'], default: 'Builtglory' }),
-          f.inp('o.st', 'Status', { type: 'select', options: ['Active', 'Accepted', 'Rejected', 'Countered'], default: 'Active' }),
-          f.inp('o.notes', 'Notes'),
-        ],
-        actions: [
-          btn('+ Make Offer', () => {
-            if (!f.need({ 'o.amt': 'Amount is required' })) return;
-            const amt = Number(f.str('o.amt'));
-            const by = f.str('o.by', 'Builtglory');
-            const nextOffers = offers.map((x) => (x.status === 'active' ? { ...x, status: 'countered' } : x)).concat([{ amount: amt, by, status: f.str('o.st', 'Active').toLowerCase(), notes: f.str('o.notes'), offeredAt: new Date().toISOString() }]);
-            void section('negotiation', { ...a.negotiation, offers: nextOffers }, by === 'Builtglory' ? { builtgloryOffer: amt } : {}, amt > a.askingPrice ? 'Offering above asking — great for seller' : '💰 Offer recorded').then(() => f.clear('o.'));
-          }, 'primary'),
-          lastSeller ? btn('✅ Accept This Offer', () => confirmDeal(), 'green') : null,
-        ],
-      },
-      {
-        title: 'Negotiation Deadline',
-        fields: [{ label: 'Deadline', value: dl ? date(dl + 'T12:00:00') : 'Not set', color: dlPassed ? '#dc2626' : '#0f172a', strong: !!dl }],
-        banners: dlPassed ? [{ text: '⚠️ Deadline passed — close or extend negotiation', tone: 'error' }] : [],
-        form: [f.inp('dl', dl ? 'Change' : 'Set Deadline', { type: 'date', min: today })],
-        actions: [
-          btn(dl ? 'Change' : '+ Set Deadline', () => {
-            if (!f.str('dl')) return void f.fail('dl', 'Pick a date');
-            void saveWf({ negotiationDeadline: f.str('dl') }, '⏱ Deadline set').then(() => f.set('dl', ''));
-          }),
-          dl ? btn('Remove', () => void saveWf({ negotiationDeadline: null }), 'red') : null,
-        ],
-      },
-      {
-        title: 'Send Offer to Seller',
-        actions: [
-          btn('💬 WhatsApp', () => msgSeller('whatsapp', 'Hi ' + first + ', Builtglory would like to offer ' + price(offerAmt) + ' for ' + a.title + '.'), 'green'),
-          btn('📧 Email', () => msgSeller('email', 'Hi ' + first + ',\n\nOur offer for ' + a.title + ' is ' + price(offerAmt) + '.')),
-        ],
-        banners: lastAny && lastAny.offeredAt && Date.now() - Date.parse(str(lastAny.offeredAt)) > 48 * 36e5 ? [{ text: 'No seller response in 48 hours', tone: 'warn', action: { label: 'Send reminder', onClick: () => msgSeller('whatsapp', 'Hi ' + first + ', a gentle reminder about our offer for ' + a.title + '.') } }] : [],
-      },
-      next([btn('🤝 Review & Confirm Price', () => confirmDeal(), 'green'), btn('❌ Negotiation Failed', () => reject('❌ Negotiation Failed', 'Price too high'), 'red')]),
-    );
-  }
-
-  if (stage === 'token_to_seller') {
-    if (!a.agreedPrice) {
-      main.push({
-        title: 'Token to Seller',
-        banners: [{ text: 'No agreed price found. Seller token cannot move back to Negotiation.', tone: 'error' }],
-        actions: [btn('Save agreed price', () => modal.open({
-          title: 'Agreed price',
-          fields: [{ key: 'price', label: 'Agreed price (₹)', type: 'number', required: true, default: String(a.builtgloryOffer || a.askingPrice || '') }],
-          submit: 'Save',
-          onSubmit: (v) => exec(() => updateAcquisition(a.id, { agreedPrice: Number(v.price) }), 'Agreed price saved'),
-        }), 'primary')],
-      });
-    } else {
-      const suggested = Math.round((a.agreedPrice * 0.05) / 1e4) * 1e4;
-      const receiptRows: Array<[string, string]> = [
-        ['Receipt No', 'TR-' + shortId(a.id, a.referenceId)],
-        ['Date', date(str(tokPay.paymentDate))],
-        ['Seller', a.sellerName],
-        ['Property', a.title],
-        ['Token Amount', price(tokAmount)],
-        ['Method', methodLabel(tokPay.method)],
-        ['Reference', str(tokPay.reference)],
-      ];
-      main.push(
-        { title: '🎉 Deal Agreed!', subtitle: 'Deal Summary', cols: 3, fields: [{ label: 'Asking Price', value: price(a.askingPrice) }, { label: 'Agreed Price', value: price(a.agreedPrice), strong: true, color: '#15803d' }, { label: 'Savings', value: price(Math.max(0, a.askingPrice - a.agreedPrice)), color: '#15803d' }] },
-        tokPaid
-          ? {
-              title: 'BUILTGLORY — Token Receipt',
-              fields: receiptRows.map(([l, v]) => ({ label: l, value: v, strong: l === 'Token Amount' })),
-              text: 'Balance due on documentation completion.',
-              actions: [
-                btn('📥 Download Receipt', () => printReceipt('Token Receipt', receiptRows, 'Balance due on documentation completion.')),
-                btn('Send to Seller (WhatsApp)', () => msgSeller('whatsapp', 'Token of ' + price(tokAmount) + ' paid for ' + a.title + '. Ref ' + str(tokPay.reference) + '.')),
-                btn('Send to Seller (Email)', () => msgSeller('email', 'Token receipt for ' + a.title)),
-                btn('Update Payment', () => void section('token', { paid: false, amount: 0 })),
-              ],
-            }
-          : {
-              title: 'Token Payment to Seller',
-              form: payForm(f, 't.', today, { amountLabel: 'Token amount (₹)', amount: suggested }),
-              actions: [
-                btn('Record Token Payment', () => {
-                  const p = payValid(f, 't.', today, { amount: suggested }, { zeroMsg: 'Token cannot be 0' });
-                  if (!p) return;
-                  void section('token', { paid: true, amount: p.amount, payment: p }, {}, '✅ Token payment recorded').then(() => f.clear('t.'));
-                }, 'primary'),
-              ],
-            },
-        next([btn('📄 Move to Documentation', () => void move('documentation'), 'green', { disabled: !tokPaid })], tokPaid ? [] : [{ text: 'Record the token payment to continue', tone: 'muted' }]),
-      );
-    }
-  }
-
-  const legal = legalSection({
-    mode: 'seller',
-    state: doc as LegalState,
-    f,
-    party: { name: a.sellerName, phone: a.sellerPhone, email: a.sellerEmail },
-    entity,
-    openForm: modal.open,
-    save: (patch) => saveDoc(patch as Raw),
-    upload: async (file, name) => (await uploadProof('acquisition', a.id, file, { summary: 'Document uploaded: ' + name })).attachments[0]?.url || '',
-  });
-
-  if (stage === 'documentation') {
-    const own = asRaw(doc.ownership);
-    const adv = doc.advocate ? asRaw(doc.advocate) : null;
-    const issues = arr(doc.issues).map((x) => str(x));
-    const advChecks = asRaw(doc.advocateChecklist);
-    const advDone = checksDone(ADV_CHECKS, advChecks);
-    const cert = asRaw(doc.certificate);
-    const legalVerifiedAt = str(doc.legalVerifiedAt);
-    const ownType = f.str('own', str(own.type));
-    const leaseRem = Number(f.str('lease.rem', str(own.remaining)));
-    main.push(
-      { title: 'Token Payment Summary', cols: 3, fields: [{ label: 'Agreed Price', value: price(a.agreedPrice || 0), strong: true }, { label: 'Token Paid', value: tokPaid ? price(tokAmount) : '—' }, { label: 'Balance Due', value: price((a.agreedPrice || 0) - (tokPaid ? tokAmount : 0)), color: '#c2410c', strong: true }, { label: 'Payment Method', value: tokPaid ? methodLabel(tokPay.method) : '—' }] },
-      {
-        title: 'Property Ownership Type',
-        chips: [['freehold', 'Freehold / Ownership Land'], ['leasehold', 'Leasehold / Lease Land']].map(([k, l]) => ({ label: l!, on: ownType === k, onClick: () => f.set('own', k!) })),
-        banners: [
-          own.type ? { text: '✅ Confirmed: ' + (own.type === 'leasehold' ? 'Leasehold' : 'Freehold'), tone: 'success' } : null,
-          ownType === 'leasehold' && leaseRem > 0 && leaseRem < 10 ? { text: '⚠️ Less than 10 years remaining. Banks may not approve buyer loans.', tone: 'error' } : null,
-          f.str('lease.type') === 'Government' ? { text: 'Govt lease — NOC takes 30-90 days to process', tone: 'warn' } : null,
-        ],
-        form:
-          ownType === 'leasehold'
-            ? [
-                f.inp('lease.period', 'Lease Period (years)', { type: 'number', default: str(own.period) }),
-                f.inp('lease.start', 'Lease Start Date', { type: 'date', default: str(own.start) }),
-                f.inp('lease.lessor', 'Lessor Name', { default: str(own.lessor) }),
-                f.inp('lease.type', 'Lessor Type', { type: 'select', options: ['Government', 'Semi-Government', 'Private', 'Religious Trust'], default: str(own.lessorType) }),
-                f.inp('lease.noc', 'NOC from Lessor', { type: 'select', options: ['Yes', 'No'], default: str(own.noc) }),
-                f.inp('lease.rem', 'Lease Remaining (years)', { type: 'number', default: str(own.remaining) }),
-              ]
-            : [],
-        actions: [
-          btn(own.type ? 'Change' : 'Confirm', () => {
-            if (!ownType) return toast('Select an ownership type');
-            void saveDoc(
-              { ownership: ownType === 'leasehold' ? { type: ownType, period: f.str('lease.period', str(own.period)), start: f.str('lease.start', str(own.start)), lessor: f.str('lease.lessor', str(own.lessor)), lessorType: f.str('lease.type', str(own.lessorType)), noc: f.str('lease.noc', str(own.noc)), remaining: Number(f.str('lease.rem', str(own.remaining))) || null } : { type: ownType } },
-              '✅ Ownership type confirmed',
-            );
-          }, 'primary'),
-        ],
-      },
-      legal,
-      {
-        title: 'Legal Advocate Verification',
-        subtitle: 'Step 1 · Assign Legal Advocate',
-        fields: adv ? [{ label: 'Advocate', value: str(adv.name), strong: true }, { label: 'Bar Council Number', value: str(adv.bar) }, { label: 'Phone', value: str(adv.phone) }, { label: 'Law Firm', value: str(adv.firm) }] : [],
-        form: adv
-          ? []
-          : [
-              f.inp('adv.name', 'Advocate Name', { required: true }),
-              f.inp('adv.bar', 'Bar Council Number', { required: true, hint: 'Format: STATE/NUMBERS/YEAR (e.g. KAR/1234/2010)' }),
-              f.inp('adv.phone', 'Phone', { required: true }),
-              f.inp('adv.email', 'Email'),
-              f.inp('adv.firm', 'Law Firm / Chamber'),
-              f.inp('adv.fee', 'Verification Fee (₹)', { type: 'number' }),
-            ],
-        actions: [
-          adv
-            ? btn('Change Advocate', () => void saveDoc({ advocate: null, legalVerifiedAt: null }))
-            : btn('Assign Advocate', () => {
-                if (!f.need({ 'adv.name': 'Advocate name is required', 'adv.bar': 'Bar Council Number is required', 'adv.phone': 'Phone is required' })) return;
-                if (!/^[A-Z]{2,4}\/\d+\/\d{4}$/.test(f.str('adv.bar'))) return void f.fail('adv.bar', 'Format: STATE/NUMBERS/YEAR (e.g. KAR/1234/2010)');
-                void saveDoc({ advocate: { name: f.str('adv.name'), bar: f.str('adv.bar'), phone: f.str('adv.phone'), email: f.str('adv.email'), firm: f.str('adv.firm'), fee: Number(f.str('adv.fee')) || null } }, '⚖️ Advocate assigned').then(() => f.clear('adv.'));
-              }, 'primary'),
-        ],
-      },
-      adv ? { ...checksSection('Step 2 · Document Review Checklist', ADV_CHECKS, advChecks, (nextState) => void saveDoc({ advocateChecklist: nextState })), subtitle: advDone + '/' + ADV_CHECKS.length + ' verified' } : null,
-      {
-        title: 'Legal verification checklist',
-        subtitle: 'Required before seller payout',
-        checks: LEGAL_GATES.map(([key, label]) => ({
-          label,
-          done: doc[key] === true,
-          onToggle: () => void saveDoc({ [key]: doc[key] !== true }),
-        })),
-      },
-      adv
-        ? {
-            title: 'Step 3 · Advocate Findings',
-            rows: issues.map((t, i) => ({ key: String(i), title: t, actions: [{ label: 'Resolve', variant: 'green', onClick: () => void saveDoc({ issues: issues.filter((_, j) => j !== i) }) }] })),
-            banners: issues.length ? [{ text: '⚠️ Legal issues found. Resolve before proceeding.', tone: 'error' }] : [],
-            form: [f.inp('issue', 'Issue', { placeholder: 'Describe the issue' })],
-            actions: [btn('+ Add Issue', () => { const t = f.str('issue').trim(); if (!t) return; void saveDoc({ issues: [...issues, t] }, 'Legal issue logged').then(() => f.set('issue', '')); })],
-          }
-        : null,
-      adv
-        ? {
-            title: 'Step 4 · Upload Verification Certificate',
-            subtitle: 'Mandatory',
-            banners: [str(cert.url) ? { text: 'Certificate Uploaded ✅ — ' + str(cert.fileName), tone: 'success' } : { text: 'Certificate not uploaded', tone: 'warn' }],
-            actions: [
-              btn(str(cert.url) ? 'Replace' : 'Upload Certificate', () =>
-                modal.open({
-                  title: 'Upload Verification Certificate',
-                  fields: [{ key: 'file', label: 'Certificate (PDF / image)', type: 'file', accept: '.pdf,.jpg,.jpeg,.png', required: true }],
-                  submit: 'Upload',
-                  onSubmit: async (v) => {
-                    const file = v.file as File;
-                    const log = await uploadProof('acquisition', a.id, file, { summary: 'Legal verification certificate uploaded' });
-                    await updateAcquisition(a.id, { documentation: { ...doc, certificate: { url: log.attachments[0]?.url || '', fileName: file.name } } });
-                    void q.refetch();
-                    toast('📎 Certificate uploaded');
-                  },
-                })),
-            ],
-          }
-        : null,
-      adv && legalVerifiedAt
-        ? {
-            title: '✅ Legal Verification Complete',
-            fields: [{ label: 'Verified by', value: str(adv.name) }, { label: 'Bar Council', value: str(adv.bar) }, { label: 'Verification Date', value: date(legalVerifiedAt) }, { label: 'Certificate', value: str(cert.fileName) }],
-            actions: [btn('View Certificate', () => (str(cert.url) ? void window.open(str(cert.url), '_blank', 'noopener,noreferrer') : toast('No certificate file'))), btn('Revoke Verification', () => void saveDoc({ legalVerifiedAt: null, ownership_verified: false, encumbrance_clear: false, tax_clear: false, litigation_clear: false, approvals_verified: false, legalVerification: { advocateAssigned: false, verificationStatus: 'pending', certificateUploaded: false, certificateUrl: '' } }, 'Legal verification revoked'), 'red')],
-          }
-        : adv
-          ? {
-              title: 'Complete Verification',
-              actions: [
-                btn('✅ Mark Verification Complete', () => {
-                  if (!str(cert.url)) return toast('Upload the verification certificate first');
-                  if (LEGAL_GATES.some(([key]) => doc[key] !== true)) return toast('Complete the legal verification checklist first');
-                  const doIt = () => saveDoc({
-                    legalVerifiedAt: new Date().toISOString(),
-                    legalVerification: {
-                      advocate: str(adv?.name),
-                      advocateAssigned: true,
-                      verificationStatus: 'completed',
-                      certificateUrl: str(cert.url),
-                      certificateUploaded: true,
-                    },
-                  }, '✅ Legal verification complete');
-                  if (issues.length) askConfirm({ title: 'Proceed despite issues?', message: issues.length + ' open legal issue(s).', confirmLabel: 'Proceed', onConfirm: doIt });
-                  else void doIt();
-                }, 'green'),
-              ],
-            }
-          : null,
-      next(
-        [
-          btn('💰 Move to Seller Payout', () => {
-            const verification = asRaw(doc.legalVerification);
-            const legalReady = LEGAL_GATES.every(([key]) => doc[key] === true)
-              && verification.advocateAssigned === true
-              && !!str(verification.advocate)
-              && str(verification.verificationStatus) === 'completed'
-              && verification.certificateUploaded === true
-              && !!str(verification.certificateUrl);
-            if (!legalReady) return toast('Complete the legal checklist, assign an advocate, and upload the certificate first');
-            if (legal.verified < legal.required) askConfirm({ title: 'Proceed anyway?', message: '⚠️ Some optional documents missing. Proceed anyway?', confirmLabel: 'Proceed', onConfirm: () => move('seller_payout') });
-            else void move('seller_payout');
-          }, 'green'),
-        ],
-        legalVerifiedAt ? [] : [{ text: '⚠️ Complete legal verification first', tone: 'warn' }],
-      ),
-    );
-  }
-
-  if (stage === 'seller_payout') {
-    const balance = (a.agreedPrice || 0) - (tokPaid ? tokAmount : 0);
-    const preState = asRaw(wfd.preAcquisitionChecklist);
-    const preDone = checksDone(PREACQ, preState);
-    const payAmt = num(pay.amount) ?? 0;
-    const payRows: Array<[string, string]> = [['Payment No', 'SP-' + shortId(a.id, a.referenceId)], ['Seller', a.sellerName], ['Method', str(pay.method).toUpperCase()], ['Details', str(pay.notes)], ['Final Payment', price(payAmt)], ['Total Paid', price(payAmt + (tokPaid ? tokAmount : 0))]];
-    main.push(
-      { title: 'Payout Summary', cols: 3, fields: [{ label: 'Agreed Price', value: price(a.agreedPrice || 0) }, { label: 'Token Paid', value: tokPaid ? price(tokAmount) : '—' }, { label: 'Balance Due', value: price(balance), strong: true, color: '#c2410c' }, { label: 'Final Payment', value: payDone ? price(payAmt) : '—', strong: true }] },
-      payDone
-        ? {
-            title: 'Payment Confirmation',
-            fields: payRows.map(([l, v]) => ({ label: l, value: v, strong: l === 'Total Paid' })),
-            banners: [payAmt === balance ? { text: '✅ Payment complete', tone: 'success' } : payAmt > balance ? { text: '⚠️ Overpayment detected', tone: 'error' } : { text: '⚠️ Payment mismatch — Underpayment warning', tone: 'warn' }],
-            actions: [
-              btn('📥 Download', () => printReceipt('Seller Payment Confirmation', payRows)),
-              btn('Send to Seller', () => msgSeller('whatsapp', 'Final payment of ' + price(payAmt) + ' released for ' + a.title + '.')),
-              btn('Update Payment', () => void section('payout', { completed: false, amount: 0, method: '', notes: '' })),
-            ],
-          }
-        : {
-            title: 'Final Payment to Seller',
-            form: payForm(f, 'p.', today, { amount: balance, proof: true }),
-            banners: Number(f.str('p.amount', String(balance))) !== balance ? [{ text: 'Amount mismatch — balance due is ' + price(balance), tone: 'warn' }] : [],
-            actions: [
-              btn('Request bank details', () => msgSeller('whatsapp', 'Hi ' + first + ', please share your bank account details for the final payout.')),
-              btn('Record Payment', () => {
-                const p = payValid(f, 'p.', today, { amount: balance }, { proof: true });
-                if (!p) return;
-                void section('payout', { completed: true, amount: p.amount, method: p.method, notes: 'Ref ' + p.reference + ' · ' + date(p.paymentDate) }, {}, '✅ Payout recorded').then(() => f.clear('p.'));
-              }, 'primary'),
-            ],
-          },
-      { ...checksSection('Pre-Acquisition Checklist', PREACQ, preState, (nextState) => void saveWf({ preAcquisitionChecklist: nextState })), subtitle: preDone + '/' + PREACQ.length },
-      next(
-        [
-          btn('🏠 Mark as Acquired', () => {
-            if (!payDone) return toast('Record final payment to mark property as acquired');
-            askConfirm({ title: 'Mark as owned by Builtglory?', message: a.title + ' will move to Acquired.', confirmLabel: '✅ Confirm Acquisition', tone: 'green', onConfirm: () => move('acquired', { finalPurchasePrice: a.agreedPrice || undefined }, '🏠 Property Acquired!') });
-          }, 'green', { disabled: !payDone }),
-        ],
-        payDone ? [] : [{ text: 'Record final payment to mark property as acquired', tone: 'muted' }],
-      ),
-    );
-  }
-
-  if (stage === 'acquired') {
-    const paid = (tokPaid ? tokAmount : 0) + (num(pay.amount) ?? 0) || a.finalPurchasePrice || a.agreedPrice || 0;
-    const listedId = a.propertyId || str(wfd.listedPropertyId) || null;
-    const lp = Number(f.str('l.price'));
-    main.push(
-      {
-        title: '🏠 Property Acquired!',
-        subtitle: 'This property is now owned by Builtglory',
-        fields: [
-          { label: 'Asking Price', value: price(a.askingPrice) },
-          { label: 'Agreed Price', value: price(a.agreedPrice || 0), strong: true },
-          { label: 'Total Paid', value: price(paid) },
-          { label: 'Savings', value: price(Math.max(0, a.askingPrice - (a.agreedPrice || 0))), color: '#15803d' },
-          { label: 'Acquired On', value: date(a.stageEnteredAt) },
-          { label: 'Acquired By', value: assigned },
-        ],
-      },
-      listedId
-        ? { title: 'Listed', banners: [{ text: '✅ Listed on app', tone: 'success' }], actions: [btn('View Property →', () => navigate('/admin/properties/' + listedId), 'primary')] }
-        : {
-            title: 'List This Property for Sale',
-            subtitle: 'This property is ready to list on app',
-            form: [f.inp('l.title', 'Listing title', { default: a.title }), f.inp('l.price', 'Selling price (₹)', { type: 'number', required: true }), f.inp('l.feat', 'Mark as Featured', { type: 'checkbox' }), f.inp('l.up', 'Mark as Upcoming', { type: 'checkbox' })],
-            banners: [lp && lp < (a.agreedPrice || 0) ? { text: '⚠️ Selling below acquisition cost / agreed price', tone: 'warn' } : null, f.val<boolean>('l.feat', false) && f.val<boolean>('l.up', false) ? { text: 'Cannot be both Featured and Upcoming', tone: 'error' } : null],
-            actions: [
-              btn('List Property', () => {
-                if (!f.need({ 'l.price': 'Selling price is required' })) return;
-                if (f.val<boolean>('l.feat', false) && f.val<boolean>('l.up', false)) return;
-                void exec(async () => {
-                  const { propertyId } = await convertAcquisitionToProperty(a.id);
-                  if (propertyId) await updateProperty(propertyId, { title: f.str('l.title', a.title), price: lp, description: f.str('l.title', a.title), isFeatured: f.val<boolean>('l.feat', false), isUpcoming: f.val<boolean>('l.up', false) });
-                  await updateAcquisition(a.id, { documentation: { ...doc, workflow: { ...wfd, listedPropertyId: propertyId } } });
-                  if (!propertyId) return;
-                  try {
-                    await updatePropertyStatus(propertyId, { status: 'available' });
-                    toast('✅ Listed on app');
-                  } catch {
-                    toast('Draft created. Add a description, 6-digit pincode and a cover photo before it appears on the app.');
-                  }
-                }).then(() => f.clear('l.'));
-              }, 'primary'),
-            ],
-          },
-      {
-        title: 'Acquisition Documents',
-        rows: Object.keys(SELLER_LEGAL).slice(0, 4).map((k) => {
-          const names = SELLER_LEGAL[k] ?? [];
-          const docsMap = asRaw(doc.docs);
-          const ok = names.filter((n) => asRaw(docsMap[n]).status === 'verified').length;
-          return { key: k, title: k, sub: ok + '/' + names.length + ' verified', badges: [ok === names.length ? badge('✅ Verified', 'green') : badge('Incomplete', 'amber')] };
-        }),
-        actions: [btn('Add to Master Sheet →', () => navigate('/admin/tools/mastersheet'), 'link')],
-      },
-    );
-  }
-
+function StageProgressBar({ stage }: { stage: AcquisitionStage }) {
+  const navigate = useNavigate()
   if (stage === 'rejected') {
-    const notified = wfd.sellerNotified !== false;
-    main.push(
-      {
-        title: '❌ Property Rejected',
-        fields: [
-          { label: 'Rejected On', value: date(a.stageEnteredAt) },
-          { label: 'Rejected By', value: assigned },
-          { label: 'Stage When', value: str(wfd.rejectedStage) ? acqStage(str(wfd.rejectedStage)) : 'Pending Review' },
-          { label: 'Seller Notified', value: notified ? 'Yes' : 'No' },
-          { label: 'Reason', value: a.rejectionReason || 'No reason recorded', strong: true },
-        ],
-      },
-      {
-        title: 'Seller Notification',
-        banners: [notified ? { text: '✅ Seller was notified', tone: 'success' } : { text: '⚠️ Seller not notified', tone: 'warn' }],
-        actions: [
-          btn(notified ? 'Resend Notification' : 'Send Notification Now (WhatsApp)', () => msgSeller('whatsapp', 'Hi ' + first + ', we are unable to proceed with ' + a.title + ' at this time. Reason: ' + (a.rejectionReason || '—') + '.'), 'primary'),
-          btn('Email', () => msgSeller('email', 'Update on your listing ' + a.title)),
-        ],
-      },
-      { title: 'Reconsider This Property', text: 'If circumstances have changed, you can move this property back for review.', actions: [btn('♻️ Move Back to Pending Review', () => askConfirm({ title: 'Move back to Pending Review?', confirmLabel: 'Move Back', onConfirm: () => move('pending_review', { rejectionReason: '' }) }), 'primary')] },
-    );
+    return (
+      <div className="mt-4 rounded-xl border border-border bg-card p-4">
+        <Badge variant="red" className="text-sm">
+          Rejected
+        </Badge>
+      </div>
+    )
   }
 
-  const prevStage = str(wfd.prevStage) || [...a.stageHistory].reverse().find((h) => h.to === 'on_hold')?.from || '';
-  if (stage === 'on_hold') {
-    main.push(
-      { title: '⏸️ Property On Hold', fields: [{ label: 'Put On Hold', value: date(a.stageEnteredAt) }, { label: 'Held By', value: assigned }, { label: 'Days On Hold', value: days + ' days' }, { label: 'Reason', value: a.onHoldReason, strong: true }] },
-      {
-        title: 'What would you like to do?',
-        stack: true,
-        actions: [
-          btn('▶️ Resume Acquisition', () => {
-            if (!prevStage) return toast('This deal has no stage to resume to.');
-            askConfirm({
-              title: 'Resume acquisition?',
-              message: 'It will return to ' + acqStage(prevStage) + '. The checks for that stage still apply.',
-              confirmLabel: 'Resume',
-              onConfirm: () => move(prevStage, { onHoldReason: '' }, '▶️ Acquisition resumed'),
-            });
-          }, 'green'),
-          btn('❌ Reject & Close', () => reject('❌ Reject & Close'), 'red'),
-        ],
-      },
-    );
-  }
-
-  main.push(wf.callLog(), wf.notes('Internal Notes'));
-  const current = stage === 'acquired' ? FLOW.length : stage === 'on_hold' ? FLOW.findIndex((x) => x.value === prevStage) : idx;
+  const currentIndex = PIPELINE_STAGES.indexOf(stage)
 
   return (
-    <RecordDetailView
-      state="ok"
-      backPath="/admin/acquisition/all"
-      crumbs={[{ label: 'Acquisition Pipeline', path: '/admin/acquisition/all' }, { label, path: '/admin/acquisition/' + (TAB[stage] || 'all') }, { label: a.title }]}
-      title={a.title}
-      badges={[{ text: label, dot: STAGE_DOT.acquisition[stage] || '#94a3b8' }, a.priority !== 'normal' ? { text: statusLabel(a.priority), tone: a.priority === 'urgent' ? 'red' : 'orange' } : null, a.createdFrom === 'manual' ? { text: 'Manually created', tone: 'muted' } : null]}
-      meta={shortId(a.id, a.referenceId) + ' • Created: ' + date(a.createdAt) + ' • ' + days + ' days in current stage' + (days > 14 && idx >= 0 ? ' • ⚠️ Stalled' : '')}
-      hActions={[
-        btn('📞 Call Seller', () => callPhone(a.sellerName, a.sellerPhone)),
-        btn('💬 WhatsApp', () => msgSeller('whatsapp'), 'green'),
-        btn('📧 Email', () => msgSeller('email'), 'outline', { disabled: !a.sellerEmail }),
-        btn('👤 Assign To' + (assigned ? ': ' + assigned : ''), () => {
-          const avail = team.filter((m) => m.isAvailable);
-          if (!avail.length) return toast('No active sales admins');
-          modal.open({
-            title: 'Assign To',
-            fields: [{ key: 'who', label: 'Team member', type: 'select', options: avail.map((m) => ({ value: m.id, label: m.name })), required: true, default: a.assignedTo || '' }],
-            onSubmit: async (v) => {
-              await updateAcquisition(a.id, { assignedTo: String(v.who) });
-              void q.refetch();
-              toast('👤 Assigned to ' + (nameOf(String(v.who)) || 'team member'));
-            },
-          });
-        }),
-        btn('⚑ Priority: ' + statusLabel(a.priority), () =>
-          modal.open({
-            title: 'Priority',
-            fields: [{ key: 'p', label: 'Priority', type: 'select', options: ['urgent', 'high', 'normal'].map((v) => ({ value: v, label: statusLabel(v) })), default: a.priority, required: true }],
-            onSubmit: async (v) => {
-              await updateAcquisition(a.id, { priority: String(v.p) });
-              void q.refetch();
-              toast('⚑ Priority set to ' + v.p);
-            },
-          })),
-      ]}
-      banners={[
-        lock,
-        stageBanner ? { text: 'Stage updated to ' + stageBanner, tone: 'info', actions: [{ label: 'Send WhatsApp to Seller', onClick: () => msgSeller('whatsapp', 'Hi ' + first + ', an update on ' + a.title + ': it has moved to ' + stageBanner + '.') }], dismiss: () => setStageBanner(null) } : null,
-      ]}
-      steps={stage === 'rejected' ? [] : FLOW}
-      currentStep={current}
-      stepsDim={stage === 'on_hold'}
-      stepNote={stage === 'on_hold' ? { text: '⏸ On Hold', tone: 'orange' } : stage === 'acquired' ? { text: '🏠 Acquired', tone: 'green' } : null}
-      main={stage === 'rejected' ? [{ title: 'Rejected', banners: [{ text: '❌ Rejected — ' + (a.rejectionReason || 'No reason recorded'), tone: 'error' }] }, ...main] : main}
-      side={[
-        personSection('Seller · Property Owner', { name: a.sellerName, phone: a.sellerPhone, email: a.sellerEmail }, [{ label: 'City', value: a.city }], a.sellerId ? '/admin/users/' + a.sellerId : null, 'View Seller Profile →', navigate),
-        {
-          title: 'Property',
-          cols: 1,
-          fields: [
-            { label: 'Type', value: typeLabel(a.type) },
-            { label: 'Location', value: a.location },
-            { label: 'Asking', value: price(a.askingPrice), strong: true },
-            { label: 'BG Offer', value: offerAmt ? price(offerAmt) : '—', color: '#15803d' },
-            { label: 'Agreed', value: a.agreedPrice ? price(a.agreedPrice) : '—', color: '#15803d' },
-          ],
-          actions: a.propertyId ? [btn('View Property →', () => navigate('/admin/properties/' + a.propertyId), 'link')] : a.sellRequestId ? [btn('View Sell Request →', () => navigate('/admin/enquiries/sell/' + a.sellRequestId), 'link')] : [],
+    <div className="mt-4 space-y-3">
+      {stage === 'on_hold' && (
+        <div className="rounded-lg border border-orange-200 bg-orange-50 px-4 py-2 text-sm font-medium text-orange-800">
+          On Hold
+        </div>
+      )}
+      <div className="rounded-xl border border-border bg-card p-4">
+        <div className="flex items-start justify-between">
+          {PIPELINE_STAGES.map((step, index) => {
+            const isCompleted = currentIndex >= 0 && index < currentIndex
+            const isCurrent = index === currentIndex
+            const isUpcoming = currentIndex < 0 || index > currentIndex
+            const isLast = index === PIPELINE_STAGES.length - 1
+
+            return (
+              <div key={step} className={cn('flex flex-1 items-start', !isLast && 'min-w-0')}>
+                <button
+                  type="button"
+                  title={`View all in ${getStageLabel(step)}`}
+                  onClick={() => ACQ_STAGE_PATHS[step] && navigate(ACQ_STAGE_PATHS[step])}
+                  className="flex cursor-pointer flex-col items-center rounded-md transition-opacity hover:opacity-75"
+                >
+                  <div
+                    className={cn(
+                      'flex size-6 items-center justify-center rounded-full border-2',
+                      isCompleted && 'border-primary bg-primary text-primary-foreground',
+                      isCurrent && 'border-primary bg-primary text-primary-foreground ring-2 ring-primary/30',
+                      isUpcoming && 'border-border bg-muted',
+                    )}
+                  >
+                    {(isCompleted || isCurrent) && <Check className="size-3.5" strokeWidth={3} />}
+                  </div>
+                  <span
+                    className={cn(
+                      'mt-1.5 max-w-[72px] text-center text-[10px] leading-tight sm:max-w-none sm:text-xs',
+                      isCurrent && 'font-medium text-primary',
+                      (isCompleted || isUpcoming) && 'text-muted-foreground',
+                    )}
+                  >
+                    {getStageLabel(step)}
+                  </span>
+                </button>
+                {!isLast && (
+                  <div
+                    className={cn(
+                      'mx-1 mt-3 h-0.5 flex-1 min-w-[8px]',
+                      isCompleted ? 'bg-primary' : 'bg-muted',
+                    )}
+                  />
+                )}
+              </div>
+            )
+          })}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function AcquisitionRightColumn({
+  acquisition,
+  onUpdate,
+  toast,
+  onToast,
+  messageRefresh,
+  saving,
+}: {
+  acquisition: Acquisition
+  onUpdate: (patch: Partial<Acquisition>) => Promise<boolean>
+  toast: string | null
+  onToast: (msg: string | null) => void
+  messageRefresh: number
+  saving: boolean
+}) {
+  const navigate = useNavigate()
+  const [sentMessages, setSentMessages] = useState<SentMessage[]>([])
+
+  useEffect(() => {
+    void loadMessages('acquisition', acquisition.id).then(setSentMessages)
+  }, [acquisition.id, messageRefresh])
+  const [showHoldForm, setShowHoldForm] = useState(false)
+  const [holdReason, setHoldReason] = useState(acquisition.onHoldReason ?? '')
+  const [holdError, setHoldError] = useState<string | null>(null)
+  const [showRejectForm, setShowRejectForm] = useState(false)
+  const [rejectReason, setRejectReason] = useState('')
+  const [rejectNotes, setRejectNotes] = useState('')
+  const [rejectError, setRejectError] = useState<string | null>(null)
+
+  const hideActions = acquisition.stage === 'acquired' || acquisition.stage === 'rejected'
+
+  const copyPhone = () => {
+    void navigator.clipboard.writeText(acquisition.sellerPhone)
+    onToast('Copied!')
+  }
+
+  return (
+    <div className="w-full max-w-full shrink-0 space-y-4 lg:w-[320px]">
+      {toast && (
+        <div className="fixed bottom-6 right-6 z-50 rounded-lg bg-foreground px-4 py-2 text-sm text-background shadow-lg">
+          {toast}
+        </div>
+      )}
+
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-sm">Seller</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex items-center gap-3">
+            <span className="flex size-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-blue-500 to-purple-600 text-sm font-semibold text-white">
+              {getInitials(acquisition.sellerName)}
+            </span>
+            <div>
+              <p className="font-semibold">{acquisition.sellerName}</p>
+              <Badge variant="default" className="mt-0.5 bg-muted text-muted-foreground">
+                Property Owner
+              </Badge>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={copyPhone}
+            className="flex w-full items-center gap-2 text-left text-sm hover:text-primary"
+          >
+            <Phone className="size-3.5 shrink-0 text-muted-foreground" />
+            {acquisition.sellerPhone}
+          </button>
+          {acquisition.sellerEmail ? (
+            <p className="flex items-center gap-2 text-sm text-muted-foreground">
+              <Mail className="size-3.5 shrink-0" />
+              {acquisition.sellerEmail}
+            </p>
+          ) : (
+            <p className="text-sm italic text-muted-foreground">Not provided</p>
+          )}
+          <button
+            type="button"
+            className="text-sm text-primary hover:underline"
+            onClick={() => navigate(`/admin/users/${acquisition.sellerUserId}`)}
+          >
+            View Seller Profile →
+          </button>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-sm">Property</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {acquisition.photos[0] ? (
+            <img
+              src={acquisition.photos[0]}
+              alt=""
+              className="h-32 w-full rounded-lg object-cover"
+            />
+          ) : (
+            <div className="flex h-32 items-center justify-center rounded-lg bg-muted">
+              <Building2 className="size-8 text-muted-foreground" />
+            </div>
+          )}
+          <p className="mt-2 text-sm font-medium">{acquisition.propertyTitle}</p>
+          <p className="font-bold text-primary">{formatPrice(acquisition.askingPrice)}</p>
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            <Badge variant="default" className="capitalize">
+              {acquisition.propertyType}
+            </Badge>
+            <span className="text-xs text-muted-foreground">{acquisition.propertyLocation}</span>
+          </div>
+          {acquisition.agreedPrice != null && (
+            <p className="mt-1 text-sm font-medium text-green-700">
+              Agreed: {formatPrice(acquisition.agreedPrice)}
+            </p>
+          )}
+          <button
+            type="button"
+            className="mt-3 text-sm font-medium text-primary hover:underline"
+            onClick={() =>
+              navigate(resolveAcquisitionPropertyPath(acquisition))
+            }
+          >
+            View Property →
+          </button>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-sm font-semibold text-muted-foreground">Actions</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {!hideActions && !showHoldForm && !showRejectForm && (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="w-full justify-start"
+                onClick={() => setShowHoldForm(true)}
+              >
+                ⏸️ Put On Hold
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                className="w-full justify-start border border-destructive bg-transparent text-destructive hover:bg-destructive/10"
+                onClick={() => setShowRejectForm(true)}
+              >
+                ❌ Reject
+              </Button>
+            </>
+          )}
+
+          {showHoldForm && (
+            <div className="space-y-2 rounded-lg border border-border p-3">
+              <label className="text-xs font-medium text-muted-foreground">Reason (required)</label>
+              <textarea
+                value={holdReason}
+                onChange={(e) => {
+                  setHoldReason(e.target.value)
+                  setHoldError(null)
+                }}
+                rows={3}
+                className="w-full rounded-md border border-border bg-input px-3 py-2 text-sm"
+                placeholder="Why is this on hold?"
+              />
+              {holdError && <p className="text-xs text-red-600">{holdError}</p>}
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={saving}
+                  onClick={async () => {
+                    const error = requiredText(holdReason, 'Hold reason')
+                    if (error) {
+                      setHoldError(error)
+                      return
+                    }
+                    const ok = await onUpdate({ onHoldReason: holdReason.trim(), stage: 'on_hold' })
+                    if (ok) setShowHoldForm(false)
+                  }}
+                >
+                  {saving ? 'Saving…' : 'Save'}
+                </Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => setShowHoldForm(false)}>
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {showRejectForm && (
+            <div className="space-y-2 rounded-lg border border-border p-3">
+              <select
+                value={rejectReason}
+                onChange={(e) => {
+                  setRejectReason(e.target.value)
+                  setRejectError(null)
+                }}
+                className="h-9 w-full rounded-md border border-border bg-input px-3 text-sm"
+              >
+                <option value="">Select reason</option>
+                {REJECT_REASONS.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+              <textarea
+                value={rejectNotes}
+                onChange={(e) => {
+                  setRejectNotes(e.target.value)
+                  setRejectError(null)
+                }}
+                rows={3}
+                className="w-full rounded-md border border-border bg-input px-3 py-2 text-sm"
+                placeholder="Additional notes"
+              />
+              {rejectError && <p className="text-xs text-red-600">{rejectError}</p>}
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  disabled={saving}
+                  onClick={async () => {
+                    const reasonError = requiredText(rejectReason, 'Rejection reason')
+                    if (reasonError) {
+                      setRejectError(reasonError)
+                      return
+                    }
+                    const ok = await onUpdate({
+                      stage: 'rejected',
+                      rejectionReason: `${rejectReason}${rejectNotes.trim() ? `: ${rejectNotes.trim()}` : ''}`,
+                    })
+                    if (ok) setShowRejectForm(false)
+                  }}
+                >
+                  {saving ? 'Saving…' : 'Confirm Reject'}
+                </Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => setShowRejectForm(false)}>
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <SentMessagesCard messages={sentMessages} />
+
+      {sentMessages.length > 0 && (
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm">Activity</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ul className="space-y-3 border-l-2 border-border pl-4">
+              {sentMessages.map((m) => (
+                <li key={m.id} className="relative">
+                  <span className="absolute -left-[21px] top-1.5 size-2.5 rounded-full bg-primary" />
+                  <p className="text-sm">{messageToActivityText(m)}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {formatMessageTimeAgo(m.sentAt)}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  )
+}
+
+export function AcquisitionDetailPage() {
+  const { id } = useParams<{ id: string }>()
+  const navigate = useNavigate()
+
+  const [loading, setLoading] = useState(true)
+  const [notFound, setNotFound] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [acquisition, setAcquisition] = useState<Acquisition | null>(null)
+  const [salesTeam, setSalesTeam] = useState<SalesPerson[]>([])
+  const [toast, setToast] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [assignOpen, setAssignOpen] = useState(false)
+  const [priorityOpen, setPriorityOpen] = useState(false)
+  const [stageBanner, setStageBanner] = useState<AcquisitionStage | null>(null)
+  const [showStageWhatsApp, setShowStageWhatsApp] = useState(false)
+  const [stageWhatsAppBody, setStageWhatsAppBody] = useState('')
+  const [whatsappOpen, setWhatsappOpen] = useState(false)
+  const [whatsappBody, setWhatsappBody] = useState('')
+  const [emailOpen, setEmailOpen] = useState(false)
+  const [emailSubject, setEmailSubject] = useState('')
+  const [emailBody, setEmailBody] = useState('')
+  const [messageRefresh, setMessageRefresh] = useState(0)
+  const [editingWarning, setEditingWarning] = useState<string | null>(null)
+  const [editingDismissed, setEditingDismissed] = useState(false)
+  const editingRef = useFormEditingActive()
+
+  const logAcquisitionMessage = useCallback(
+    (msg: Omit<SentMessage, 'id' | 'sentAt' | 'relatedTo' | 'sentBy'>) => {
+      if (!acquisition) return
+      logMessage({
+        ...msg,
+        sentBy: DEFAULT_SENT_BY,
+        relatedTo: {
+          type: 'acquisition',
+          id: acquisition.id,
+          title: acquisition.propertyTitle,
         },
-        ['acquired', 'rejected', 'on_hold'].includes(stage) ? null : { title: 'Actions', stack: true, actions: [btn('⏸️ Put On Hold', hold), ['token_to_seller', 'documentation', 'seller_payout'].includes(stage) ? null : btn('❌ Reject', () => reject(), 'red')] },
-        wf.activity(),
-        wf.sent(),
-      ]}
-    >
-      {modal.element}
-    </RecordDetailView>
-  );
+      })
+      setMessageRefresh((n) => n + 1)
+    },
+    [acquisition],
+  )
+
+  useEffect(() => {
+    if (!id || loading) return
+    setEditingWarning(getConcurrentEditingWarning('acquisition', id))
+    setEditingDismissed(false)
+    claimConcurrentEditing('acquisition', id)
+    return () => releaseConcurrentEditing('acquisition', id)
+  }, [id, loading])
+
+  const loadAcquisition = useCallback(async () => {
+    const session = readAdminSession()
+    if (!id || !session?.accessToken) {
+      setLoadError('Your admin session has expired. Please log in again.')
+      setAcquisition(null)
+      setNotFound(false)
+      setLoading(false)
+      return
+    }
+
+    setLoading(true)
+    setNotFound(false)
+    setLoadError(null)
+    try {
+      const [found, team] = await Promise.all([
+        getAdminAcquisition(session.accessToken, id),
+        getAdminSalesTeam(session.accessToken),
+      ])
+      setAcquisition(found)
+      setSalesTeam(team)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unable to load acquisition.'
+      setLoadError(message)
+      setSalesTeam([])
+      if (message.toLowerCase().includes('not found')) {
+        setNotFound(true)
+      }
+      setAcquisition(null)
+    } finally {
+      setLoading(false)
+    }
+  }, [id])
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      void loadAcquisition()
+    }, 0)
+    return () => clearTimeout(t)
+  }, [loadAcquisition])
+
+  const silentRefresh = useCallback(async () => {
+    if (!id || saving || editingRef.current) return
+    const session = readAdminSession()
+    if (!session?.accessToken) return
+    const found = await getAdminAcquisition(session.accessToken, id)
+    setAcquisition((current) => {
+      if (!current) return found
+      if (current.stage === found.stage && current.lastActivityAt === found.lastActivityAt) return current
+      return found
+    })
+  }, [id, saving])
+
+  useAdminPolling({
+    enabled: Boolean(id) && !loading && !notFound,
+    pause: saving,
+    refresh: silentRefresh,
+  })
+
+  useEffect(() => {
+    if (!toast) return
+    const t = setTimeout(() => setToast(null), 2000)
+    return () => clearTimeout(t)
+  }, [toast])
+
+  useEffect(() => {
+    if (!stageBanner) return
+    const t = setTimeout(() => setStageBanner(null), 10000)
+    return () => clearTimeout(t)
+  }, [stageBanner])
+
+  const updateAcquisition = useCallback(async (patch: Partial<Acquisition>): Promise<boolean> => {
+    const session = readAdminSession()
+    if (!acquisition || !session?.accessToken) {
+      setToast('Your admin session has expired. Please log in again.')
+      return false
+    }
+    if (saving) return false
+
+    const previous = acquisition
+    const nextStage = patch.stage
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- strips stage from the patch
+    const { assignedTo, assignedToId, stage: _stage, ...restPatch } = patch
+    if (nextStage && nextStage !== previous.stage && !canTransitionAcquisition(previous.stage, nextStage)) {
+      setToast(`Cannot move from ${getStageLabel(previous.stage)} to ${getStageLabel(nextStage)}.`)
+      return false
+    }
+
+    const backendPatch: Record<string, unknown> = { ...restPatch }
+    if (assignedToId) backendPatch.assignedTo = assignedToId
+    else if (assignedToId === null) backendPatch.assignedTo = null
+
+    const localSyncKeys = new Set([
+      'valuation',
+      'negotiation',
+      'token',
+      'documentation',
+      'payout',
+      'builtgloryOffer',
+      'agreedPrice',
+      'finalPurchasePrice',
+      'propertyDetails',
+    ])
+    const patchKeys = Object.keys(backendPatch)
+    const isLocalSync =
+      (!nextStage || nextStage === previous.stage) &&
+      patchKeys.length > 0 &&
+      patchKeys.every((key) => localSyncKeys.has(key)) &&
+      !assignedToId
+
+    if (isLocalSync) {
+      setAcquisition({
+        ...previous,
+        ...restPatch,
+        ...(assignedTo ? { assignedTo } : {}),
+      })
+      if (!(patchKeys.length === 1 && patchKeys[0] === 'documentation')) {
+        void updateAdminAcquisition(session.accessToken, previous.id, backendPatch).catch(() => {})
+      }
+      return true
+    }
+
+    setSaving(true)
+    try {
+      const updated =
+        nextStage && nextStage !== previous.stage
+          ? await updateAdminAcquisitionStage(session.accessToken, previous.id, nextStage, backendPatch)
+          : await updateAdminAcquisition(session.accessToken, previous.id, backendPatch)
+
+      setAcquisition(updated)
+      if (nextStage && nextStage !== previous.stage) {
+        setStageBanner(nextStage)
+        setStageWhatsAppBody(
+          `Hi ${previous.sellerName}, your property ${previous.propertyTitle} has moved to ${getStageLabel(nextStage)} stage. Our team will contact you shortly. - Builtglory Team`,
+        )
+      } else {
+        setToast('Saved')
+      }
+      return true
+    } catch (error) {
+      setToast(formatAdminApiError(error, 'Unable to update acquisition.'))
+      return false
+    } finally {
+      setSaving(false)
+    }
+  }, [acquisition, saving])
+
+  const openStageWhatsApp = useCallback(() => {
+    if (!acquisition) return
+    logAcquisitionMessage({
+      channel: 'whatsapp',
+      to: acquisition.sellerPhone,
+      toName: acquisition.sellerName,
+      message: stageWhatsAppBody,
+    })
+    openWhatsApp(acquisition.sellerPhone, stageWhatsAppBody)
+    setShowStageWhatsApp(false)
+    setStageBanner(null)
+  }, [acquisition, stageWhatsAppBody, logAcquisitionMessage])
+
+  const stageRoute = useMemo(
+    () => (acquisition ? STAGE_ROUTE_MAP[acquisition.stage] : '/admin/acquisition/all'),
+    [acquisition],
+  )
+
+  if (loading) {
+    return <DetailSkeleton />
+  }
+
+  if (notFound || !acquisition) {
+    return (
+      <div className="mx-auto flex max-w-[1100px] flex-col items-center justify-center gap-4 px-4 py-24">
+        <AlertCircle className="size-16 text-muted-foreground" />
+        <p className="text-lg font-medium text-foreground">
+          {loadError ? 'Unable to load acquisition' : 'Acquisition not found'}
+        </p>
+        {loadError && <p className="max-w-md text-center text-sm text-muted-foreground">{loadError}</p>}
+        <div className="flex gap-2">
+          {loadError && (
+            <Button type="button" variant="outline" onClick={() => void loadAcquisition()}>
+              Retry
+            </Button>
+          )}
+          <Button type="button" onClick={() => navigate('/admin/acquisition/all')}>
+            Back to Pipeline
+          </Button>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="mx-auto max-w-[1400px] px-4 py-6">
+      {editingWarning && !editingDismissed && (
+        <div className="mb-4 flex items-start justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2">
+          <p className="text-sm text-amber-900">
+            ⚠️ {editingWarning}
+            <span className="mt-0.5 block text-xs">Another admin may be viewing this record</span>
+          </p>
+          <button type="button" onClick={() => setEditingDismissed(true)} aria-label="Dismiss">
+            <X className="size-4 text-amber-800" />
+          </button>
+        </div>
+      )}
+      <nav className="mb-4 flex flex-wrap items-center gap-1 text-sm">
+        <button
+          type="button"
+          onClick={() => (window.history.state && window.history.state.idx > 0 ? navigate(-1) : navigate('/admin/acquisition/all'))}
+          className="flex items-center text-muted-foreground hover:text-foreground"
+          aria-label="Back"
+        >
+          <ChevronLeft className="size-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() => navigate('/admin/acquisition/all')}
+          className="text-muted-foreground hover:text-foreground"
+        >
+          Acquisition Pipeline
+        </button>
+        <ChevronRight className="size-4 text-muted-foreground" />
+        <button
+          type="button"
+          onClick={() => navigate(stageRoute)}
+          className="text-muted-foreground hover:text-foreground"
+        >
+          {getStageLabel(acquisition.stage)}
+        </button>
+        <ChevronRight className="size-4 text-muted-foreground" />
+        <span className="max-w-[200px] truncate font-medium text-foreground sm:max-w-md">
+          {acquisition.propertyTitle}
+        </span>
+      </nav>
+
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <h1 className="min-w-0 flex-1 truncate text-2xl font-bold">{acquisition.propertyTitle}</h1>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1 text-sm">
+            <span className={cn('size-2.5 rounded-full', getStageColor(acquisition.stage))} />
+            {getStageLabel(acquisition.stage)}
+          </span>
+          <PriorityBadge priority={acquisition.priority} />
+          {saving && (
+            <Badge variant="default" className="bg-muted text-muted-foreground">
+              Saving...
+            </Badge>
+          )}
+        </div>
+      </div>
+
+      <p className="mt-1 flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
+        <span>{acquisition.referenceId}</span>
+        <span>•</span>
+        <span>Created: {formatCreatedDate(acquisition.createdAt)}</span>
+        <span>•</span>
+        <span>{acquisition.daysInStage} days in current stage</span>
+        {acquisition.createdFrom === 'manual' && (
+          <>
+            <span>•</span>
+            <Badge variant="default" className="bg-muted text-muted-foreground">
+              Manually created
+            </Badge>
+          </>
+        )}
+      </p>
+
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => handleCall(acquisition.sellerPhone)}
+        >
+          <Phone className="size-4" /> Call Seller
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="text-green-600 hover:text-green-700"
+          onClick={() => {
+            setWhatsappBody(
+              `Hi ${acquisition.sellerName}, regarding ${acquisition.propertyTitle} on BuiltGlory.`,
+            )
+            setWhatsappOpen(true)
+          }}
+        >
+          <MessageCircle className="size-4" /> WhatsApp
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={!acquisition.sellerEmail}
+          onClick={() => {
+            setEmailSubject(`BuiltGlory — ${acquisition.propertyTitle}`)
+            setEmailBody(
+              `Hi ${acquisition.sellerName},\n\nRegarding your property ${acquisition.propertyTitle}.`,
+            )
+            setEmailOpen(true)
+          }}
+        >
+          <Mail className="size-4" /> Email
+        </Button>
+
+        <div className="relative">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setAssignOpen((v) => !v)
+              setPriorityOpen(false)
+            }}
+          >
+            👤 Assign To
+          </Button>
+          {assignOpen && (
+            <div className="absolute left-0 top-full z-10 mt-1 min-w-[160px] rounded-md border border-border bg-card py-1 shadow-md">
+              {salesTeam.length === 0 && (
+                <p className="px-3 py-2 text-sm text-muted-foreground">No active sales admins</p>
+              )}
+              {salesTeam.map((person) => (
+                <button
+                  key={person.id}
+                  type="button"
+                  className="block w-full px-3 py-2 text-left text-sm hover:bg-muted"
+                  onClick={() => {
+                    void updateAcquisition({ assignedTo: person.name, assignedToId: person.id })
+                    setAssignOpen(false)
+                  }}
+                >
+                  {person.name}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="relative">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setPriorityOpen((v) => !v)
+              setAssignOpen(false)
+            }}
+          >
+            ⚑ Priority
+          </Button>
+          {priorityOpen && (
+            <div className="absolute left-0 top-full z-10 mt-1 min-w-[120px] rounded-md border border-border bg-card py-1 shadow-md">
+              {(['urgent', 'high', 'normal'] as AcquisitionPriority[]).map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  className="block w-full px-3 py-2 text-left text-sm capitalize hover:bg-muted"
+                  onClick={() => {
+                    void updateAcquisition({ priority: p })
+                    setPriorityOpen(false)
+                  }}
+                >
+                  {p}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <StageProgressBar stage={acquisition.stage} />
+
+      {stageBanner && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
+          <p>
+            Stage updated to <strong>{getStageLabel(stageBanner)}</strong>
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setShowStageWhatsApp(true)}
+          >
+            Send WhatsApp to Seller
+          </Button>
+        </div>
+      )}
+
+      {showStageWhatsApp && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-md rounded-xl border border-border bg-card p-6 shadow-lg">
+            <h4 className="font-semibold">Message to seller</h4>
+            <textarea
+              rows={5}
+              value={stageWhatsAppBody}
+              onChange={(e) => setStageWhatsAppBody(e.target.value)}
+              className="mt-3 w-full rounded-md border border-border bg-input px-3 py-2 text-sm"
+            />
+            <div className="mt-4 flex gap-2">
+              <Button type="button" size="sm" onClick={openStageWhatsApp}>
+                Send
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setShowStageWhatsApp(false)}
+              >
+                Close
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="mt-6 flex flex-col items-start gap-6 lg:flex-row">
+        <div className="min-w-0 flex-1">
+          {acquisition.stage === 'pending_review' ? (
+            <PendingReviewStage
+              acquisition={acquisition}
+              onStageChange={(newStage, patch) => updateAcquisition({ ...patch, stage: newStage })}
+            />
+          ) : acquisition.stage === 'site_inspection' ? (
+            <SiteInspectionStage
+              acquisition={acquisition}
+              onStageChange={(newStage, patch) => updateAcquisition({ ...patch, stage: newStage })}
+            />
+          ) : acquisition.stage === 'valuation' ? (
+            <ValuationStage
+              acquisition={acquisition}
+              onStageChange={(newStage, patch) => updateAcquisition({ ...patch, stage: newStage })}
+            />
+          ) : acquisition.stage === 'negotiation' ? (
+            <NegotiationStage
+              acquisition={acquisition}
+              onStageChange={(newStage, patch) => updateAcquisition({ ...patch, stage: newStage })}
+            />
+          ) : acquisition.stage === 'token_to_seller' ? (
+            <TokenToSellerStage
+              acquisition={acquisition}
+              onStageChange={(newStage, patch) => updateAcquisition({ ...patch, stage: newStage })}
+            />
+          ) : acquisition.stage === 'documentation' ? (
+            <DocumentationStage
+              acquisition={acquisition}
+              onStageChange={(newStage, patch) => updateAcquisition({ ...patch, stage: newStage })}
+            />
+          ) : acquisition.stage === 'seller_payout' ? (
+            <SellerPayoutStage
+              acquisition={acquisition}
+              onStageChange={(newStage, patch) => updateAcquisition({ ...patch, stage: newStage })}
+            />
+          ) : acquisition.stage === 'acquired' ? (
+            <AcquiredStage
+              acquisition={acquisition}
+              onStageChange={(newStage, patch) => updateAcquisition({ ...patch, stage: newStage })}
+            />
+          ) : acquisition.stage === 'rejected' ? (
+            <RejectedStage
+              acquisition={acquisition}
+              onStageChange={(newStage, patch) => updateAcquisition({ ...patch, stage: newStage })}
+            />
+          ) : acquisition.stage === 'on_hold' ? (
+            <OnHoldStage
+              acquisition={acquisition}
+              onStageChange={(newStage, patch) => updateAcquisition({ ...patch, stage: newStage })}
+            />
+          ) : (
+            <div className="rounded-xl bg-muted/50 p-8 text-center">
+              <Settings className="mx-auto size-12 text-muted-foreground" />
+              <p className="mt-3 font-medium text-foreground">Stage details coming soon</p>
+              <p className="mt-1 text-sm text-muted-foreground">{getStageLabel(acquisition.stage)}</p>
+            </div>
+          )}
+        </div>
+        <AcquisitionRightColumn
+          acquisition={acquisition}
+          onUpdate={updateAcquisition}
+          toast={toast}
+          onToast={setToast}
+          messageRefresh={messageRefresh}
+          saving={saving}
+        />
+      </div>
+
+      {whatsappOpen && (
+        <>
+          <button
+            type="button"
+            className="fixed inset-0 z-50 bg-black/50"
+            aria-label="Close"
+            onClick={() => setWhatsappOpen(false)}
+          />
+          <div className="fixed left-1/2 top-1/2 z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-card p-6 shadow-xl">
+            <h3 className="text-lg font-semibold">Send WhatsApp</h3>
+            <textarea
+              value={whatsappBody}
+              onChange={(e) => setWhatsappBody(e.target.value)}
+              className="mt-3 min-h-[120px] w-full rounded-md border border-border bg-input px-3 py-2 text-sm"
+            />
+            <div className="mt-4 flex gap-2">
+              <Button variant="outline" className="flex-1" onClick={() => setWhatsappOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                className="flex-1"
+                disabled={!whatsappBody.trim()}
+                onClick={() => {
+                  logAcquisitionMessage({
+                    channel: 'whatsapp',
+                    to: acquisition.sellerPhone,
+                    toName: acquisition.sellerName,
+                    message: whatsappBody.trim(),
+                  })
+                  openWhatsApp(acquisition.sellerPhone, whatsappBody.trim())
+                  setWhatsappOpen(false)
+                  setToast('WhatsApp message sent')
+                }}
+              >
+                Send
+              </Button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {emailOpen && acquisition.sellerEmail && (
+        <>
+          <button
+            type="button"
+            className="fixed inset-0 z-50 bg-black/50"
+            aria-label="Close"
+            onClick={() => setEmailOpen(false)}
+          />
+          <div className="fixed left-1/2 top-1/2 z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-card p-6 shadow-xl">
+            <h3 className="text-lg font-semibold">Send Email</h3>
+            <input
+              value={emailSubject}
+              onChange={(e) => setEmailSubject(e.target.value)}
+              placeholder="Subject"
+              className="mt-3 h-9 w-full rounded-md border border-border bg-input px-3 text-sm"
+            />
+            <textarea
+              value={emailBody}
+              onChange={(e) => setEmailBody(e.target.value)}
+              placeholder="Body"
+              className="mt-2 min-h-[120px] w-full rounded-md border border-border bg-input px-3 py-2 text-sm"
+            />
+            <div className="mt-4 flex gap-2">
+              <Button variant="outline" className="flex-1" onClick={() => setEmailOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                className="flex-1"
+                onClick={() => {
+                  logAcquisitionMessage({
+                    channel: 'email',
+                    to: acquisition.sellerEmail!,
+                    toName: acquisition.sellerName,
+                    subject: emailSubject,
+                    message: emailBody,
+                  })
+                  openEmail(acquisition.sellerEmail!, emailSubject, emailBody)
+                  setEmailOpen(false)
+                  setToast('Email sent')
+                }}
+              >
+                Send
+              </Button>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  )
 }

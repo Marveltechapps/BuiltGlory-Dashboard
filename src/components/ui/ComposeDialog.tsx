@@ -83,18 +83,18 @@ export function ComposeDialog() {
         {cm.askTo && (
           <label className={s.label}>
             {isEmail ? 'To (email)' : 'To (phone number)'}
-            <input className="bg-input" type={isEmail ? 'email' : 'tel'} value={to} onChange={(e) => { setTo(e.target.value); setError(''); }} placeholder={isEmail ? 'name@example.com' : '+91 98765 43210'} />
+            <input className="bg-field" type={isEmail ? 'email' : 'tel'} value={to} onChange={(e) => { setTo(e.target.value); setError(''); }} placeholder={isEmail ? 'name@example.com' : '+91 98765 43210'} />
           </label>
         )}
         {isEmail && (
           <label className={s.label}>
             Subject
-            <input className="bg-input" value={subject} onChange={(e) => setSubject(e.target.value)} />
+            <input className="bg-field" value={subject} onChange={(e) => setSubject(e.target.value)} />
           </label>
         )}
         <label className={s.label}>
           {isEmail ? 'Body' : 'Message'}
-          <textarea className="bg-input" rows={5} value={body} onChange={(e) => { setBody(e.target.value); setError(''); }} />
+          <textarea className="bg-field" rows={5} value={body} onChange={(e) => { setBody(e.target.value); setError(''); }} />
         </label>
         {error && <p className={s.error}>{error}</p>}
       </div>

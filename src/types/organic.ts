@@ -1,9 +1,5 @@
-import { TYPE_LABELS } from '../constants/labels'
+import { getPropertyTypeLabel, type PropertyType } from '../domain/properties'
 import type { CareNote } from './care'
-
-export type PropertyType = string
-
-const getPropertyTypeLabel = (type: string) => TYPE_LABELS[type] ?? type
 
 /* ------------------------------------------------------------------ */
 /* ORGANIC section: Organic page content, Built Glory Bytes panels,   */

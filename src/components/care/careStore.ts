@@ -5,7 +5,7 @@ import { careApi } from '../../services/care';
 import type { CareAlert, CareEntityType, CareSettings, CareStaff, StaffRole } from '../../types/care';
 
 /* Shared ['care', …] query cache so list rows, detail panels and tiles stay in sync without prop plumbing.
-   A failed request (endpoint not served yet) leaves an empty value, so screens show their empty states. */
+   Soft-catch keeps empty UI if the API is unreachable; live data comes from BG-Service /admin/care/*. */
 
 const KEYS = {
   ext: (type: CareEntityType) => ['care', 'ext', type] as const,

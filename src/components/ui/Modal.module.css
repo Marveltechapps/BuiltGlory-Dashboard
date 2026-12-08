@@ -6,7 +6,7 @@
 .message { margin-top: 8px; font-size: 14px; line-height: 20px; color: var(--color-muted); white-space: pre-line; }
 .fields { margin-top: 16px; display: flex; flex-direction: column; gap: 12px; }
 .label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; line-height: 20px; font-weight: 500; }
-.label :global(.bg-input) { font-weight: 400; }
+.label :global(.bg-field) { font-weight: 400; }
 .error { font-size: 12px; line-height: 16px; color: #dc2626; font-weight: 400; }
 .actions { margin-top: 20px; display: flex; gap: 8px; flex-wrap: wrap; }
 .toasts { pointer-events: none; position: fixed; bottom: 24px; right: 24px; z-index: 130; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }

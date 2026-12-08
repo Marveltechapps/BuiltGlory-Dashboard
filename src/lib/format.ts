@@ -54,7 +54,7 @@ export function relativeLong(v: string | number | Date | null | undefined): stri
   const min = minutesAgo(v);
   if (min == null) return String(v);
   if (min < 1) return 'Just now';
-  if (min < 60) return min + ' min ago';
+  if (min < 60) return min + (min === 1 ? ' minute ago' : ' minutes ago');
   const h = Math.floor(min / 60);
   if (h < 24) return h + (h > 1 ? ' hours ago' : ' hour ago');
   const d = Math.floor(h / 24);

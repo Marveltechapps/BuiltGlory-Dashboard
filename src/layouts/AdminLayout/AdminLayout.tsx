@@ -1,7 +1,7 @@
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { findSection, findTab, OVERVIEW } from '../../constants/nav';
+import { findSection, findTab, navigation, OVERVIEW } from '../../constants/nav';
 import { allowedSections } from '../../constants/permissions';
 import { ChangeTag } from '../../components/ui/ChangeTag';
 import { Icon } from '../../components/ui/Icon';
@@ -135,7 +135,9 @@ export function AdminLayout() {
   const section = findSection(pathname);
   const allowedSection = section && allowedSections(admin).find((s) => s.id === section.id);
   const tabs = !isOverview && allowedSection ? allowedSection.tabs : [];
-  const pageTitle = isOverview ? 'Overview' : tab ? tab.label : 'Admin';
+  // Detail pages (no exact tab) take the title of the section whose default path shares their prefix, as in the reference.
+  const sectionByPrefix = navigation.find((s) => pathname.startsWith(`${s.defaultPath.split('/').slice(0, 3).join('/')}/`));
+  const pageTitle = isOverview ? 'Overview' : tab ? tab.label : (sectionByPrefix?.label ?? 'Admin');
 
   return (
     <div className={styles.shell}>

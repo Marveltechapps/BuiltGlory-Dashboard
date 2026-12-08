@@ -44,7 +44,7 @@ export function ConfirmDialog() {
       {cf.select && (
         <label className={s.label} style={{ marginTop: 16 }}>
           {cf.select.label}
-          <select className="bg-input" value={select} onChange={(e) => { setSelect(e.target.value); setError(''); }}>
+          <select className="bg-field" value={select} onChange={(e) => { setSelect(e.target.value); setError(''); }}>
             <option value="">{cf.select.placeholder || 'Select…'}</option>
             {cf.select.options.map((o) => <option key={o} value={o}>{o}</option>)}
           </select>
@@ -53,7 +53,7 @@ export function ConfirmDialog() {
       {cf.input && (
         <label className={s.label} style={{ marginTop: 16 }}>
           {cf.input.label}
-          <textarea className="bg-input" rows={3} value={value} placeholder={cf.input.placeholder} onChange={(e) => { setValue(e.target.value); setError(''); }} />
+          <textarea className="bg-field" rows={3} value={value} placeholder={cf.input.placeholder} onChange={(e) => { setValue(e.target.value); setError(''); }} />
         </label>
       )}
       {error && <p className={s.error} style={{ marginTop: 4 }}>{error}</p>}

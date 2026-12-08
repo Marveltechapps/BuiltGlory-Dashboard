@@ -25,8 +25,8 @@ export function SkeletonRows({ count = 4 }: { count?: number }) {
 export function PingDot() {
   return (
     <span style={{ position: 'relative', display: 'inline-flex', width: 8, height: 8, flexShrink: 0 }}>
-      <span style={{ position: 'absolute', inset: 0, borderRadius: 9999, background: '#4ade80', opacity: 0.75, animation: 'bg-ping 1s cubic-bezier(0,0,.2,1) infinite' }} />
-      <span style={{ position: 'relative', display: 'inline-flex', width: 8, height: 8, borderRadius: 9999, background: '#22c55e' }} />
+      <span style={{ position: 'absolute', inset: 0, borderRadius: 9999, background: '#05df72', opacity: 0.75, animation: 'bg-ping 1s cubic-bezier(0,0,.2,1) infinite' }} />
+      <span style={{ position: 'relative', display: 'inline-flex', width: 8, height: 8, borderRadius: 9999, background: '#00c950' }} />
     </span>
   );
 }

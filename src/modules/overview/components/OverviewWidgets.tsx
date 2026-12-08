@@ -45,7 +45,7 @@ export function Panel({ title, right, children, footer }: { title: string; right
   );
 }
 
-const enquiryBadge = (s: string): [string, string] => (s === 'new' ? ['#dbeafe', '#1d4ed8'] : s === 'responded' || s === 'closed' ? ['#dcfce7', '#15803d'] : ['#ffedd5', '#c2410c']);
+const enquiryBadge = (s: string): [string, string] => (s === 'new' ? ['#dbeafe', '#1447e6'] : s === 'responded' || s === 'closed' ? ['#dcfce7', '#008236'] : ['#ffedd5', '#ca3500']);
 
 export function RecentEnquiriesTable({ rows, loading }: { rows: NonNullable<AdminOverview['recentEnquiries']>; loading?: boolean }) {
   const navigate = useNavigate();
@@ -124,10 +124,10 @@ export function PendingApprovalsTable({ rows, loading }: { rows: NonNullable<Adm
 
 const deco = (type?: string): [string, string, string] => {
   const t = String(type || '').toLowerCase();
-  if (t.includes('user')) return ['user-plus', '#dcfce7', '#16a34a'];
-  if (t.includes('property') || t.includes('sell')) return ['building-2', '#fef3c7', '#d97706'];
-  if (t.includes('sales') || t.includes('payment')) return ['credit-card', '#f3e8ff', '#9333ea'];
-  if (t.includes('enquiry') || t.includes('support')) return ['message-square', '#dbeafe', '#2563eb'];
+  if (t.includes('user')) return ['user-plus', '#dcfce7', '#00a63e'];
+  if (t.includes('property') || t.includes('sell')) return ['building-2', '#fef3c7', '#e17100'];
+  if (t.includes('sales') || t.includes('payment')) return ['credit-card', '#f3e8ff', '#9810fa'];
+  if (t.includes('enquiry') || t.includes('support')) return ['message-square', '#dbeafe', '#155dfc'];
   return ['activity', '#f1f5f9', '#64748b'];
 };
 
@@ -156,8 +156,8 @@ export function ActivityFeed({ items, loading }: { items: NonNullable<AdminOverv
 }
 
 const VISIT_STATUS: Record<string, [string, string]> = {
-  scheduled: ['#dbeafe', '#1e40af'], confirmed: ['#dcfce7', '#166534'], completed: ['#f1f5f9', '#64748b'],
-  cancelled: ['#fee2e2', '#991b1b'], missed: ['#ffedd5', '#9a3412'], rescheduled: ['#f3e8ff', '#6b21a8'],
+  scheduled: ['#dbeafe', '#193cb8'], confirmed: ['#dcfce7', '#016630'], completed: ['#f1f5f9', '#64748b'],
+  cancelled: ['#fee2e2', '#9f0712'], missed: ['#ffedd5', '#9f2d00'], rescheduled: ['#f3e8ff', '#6e11b0'],
 };
 
 export function TodaySchedule({ visits, loading }: { visits: NonNullable<AdminOverview['schedule']>; loading: boolean }) {
@@ -197,7 +197,7 @@ export function TodaySchedule({ visits, loading }: { visits: NonNullable<AdminOv
               const open = () => navigate(v.viewPath);
               return (
                 <li key={v.id} role="button" tabIndex={0} className={styles.visit} onClick={open} onKeyDown={(e) => e.key === 'Enter' && open()}>
-                  <span className={styles.timeChip} style={{ background: isPast ? '#f1f5f9' : '#dbeafe', color: isPast ? '#64748b' : '#1e40af' }}>{v.visitTime}</span>
+                  <span className={styles.timeChip} style={{ background: isPast ? '#f1f5f9' : '#dbeafe', color: isPast ? '#64748b' : '#193cb8' }}>{v.visitTime}</span>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <p style={{ fontWeight: 500 }}>{v.buyerName}</p>
                     <p style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 14, lineHeight: '20px', color: '#64748b' }}>{v.propertyTitle}</p>
@@ -207,9 +207,9 @@ export function TodaySchedule({ visits, loading }: { visits: NonNullable<AdminOv
                         {v.visitType === 'virtual' ? 'Virtual' : 'Physical'}
                       </span>
                       <span className={styles.smallPill} style={{ fontWeight: 500, textTransform: 'capitalize', background: sbg, color: sfg }}>{v.status}</span>
-                      {(byTime[v.visitTime] || 0) > 1 && <span className={styles.smallPill} style={{ background: '#ffedd5', fontWeight: 500, color: '#c2410c' }}>Conflict</span>}
+                      {(byTime[v.visitTime] || 0) > 1 && <span className={styles.smallPill} style={{ background: '#ffedd5', fontWeight: 500, color: '#ca3500' }}>Conflict</span>}
                       {overdue && (
-                        <span style={{ fontSize: 12, lineHeight: '16px', fontWeight: 500, color: '#c2410c' }}>
+                        <span style={{ fontSize: 12, lineHeight: '16px', fontWeight: 500, color: '#ca3500' }}>
                           Overdue <button type="button" style={{ textDecoration: 'underline' }} onClick={(e) => { e.stopPropagation(); open(); }}>Mark</button>
                         </span>
                       )}
@@ -245,7 +245,7 @@ export function TodaySchedule({ visits, loading }: { visits: NonNullable<AdminOv
   );
 }
 
-const TONE_COLOR = { green: '#16a34a', orange: '#d97706', red: '#dc2626' };
+const TONE_COLOR = { green: '#00a63e', orange: '#e17100', red: '#e7000b' };
 
 function slaLabel(item: OverviewSlaItem): { text: string; tone: keyof typeof TONE_COLOR } {
   const r = item.remainingHours;
@@ -272,7 +272,7 @@ export function SlaCard({ title, subtitle, icon, iconColor, list, viewAllHref, v
   const navigate = useNavigate();
   const top3 = list.slice(0, 3);
   const progress = top3[0] ? top3[0].progressPercent : 0;
-  const bar = progress >= 100 ? '#ef4444' : progress >= 80 ? '#f59e0b' : '#22c55e';
+  const bar = progress >= 100 ? '#fb2c36' : progress >= 80 ? '#fe9a00' : '#00c950';
   return (
     <div className={styles.sla}>
       <div style={{ marginBottom: 16, display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
@@ -287,8 +287,8 @@ export function SlaCard({ title, subtitle, icon, iconColor, list, viewAllHref, v
       </div>
       {list.length === 0 && loading ? <SkeletonRows count={3} /> : list.length === 0 ? (
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '32px 0', textAlign: 'center' }}>
-          <span style={{ display: 'inline-flex', marginBottom: 8, color: '#16a34a' }}><Icon name="check-circle" size={40} stroke={1.5} /></span>
-          <p style={{ fontWeight: 500, color: '#16a34a' }}>All clear! No pending inquiries</p>
+          <span style={{ display: 'inline-flex', marginBottom: 8, color: '#00a63e' }}><Icon name="check-circle" size={40} stroke={1.5} /></span>
+          <p style={{ fontWeight: 500, color: '#00a63e' }}>All clear! No pending inquiries</p>
         </div>
       ) : (
         <>

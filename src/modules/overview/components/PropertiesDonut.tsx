@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useElementWidth } from '../../../hooks/useDomUtils';
 import { arcPath, CHART_COLORS, labelOf } from '../../../components/charts/chartMath';
 import styles from './Overview.module.css';
@@ -7,13 +7,20 @@ import styles from './Overview.module.css';
 export function PropertiesDonut({ data }: { data: Array<{ value?: string; count: number }> }) {
   const { ref, el, width: PW } = useElementWidth<HTMLDivElement>();
   const [hover, setHover] = useState<{ i: number; mx: number; my: number } | null>(null);
+  const legendRef = useRef<HTMLDivElement>(null);
+  const [legendBox, setLegendBox] = useState({ w: 0, h: 0 });
+  // The pie is centred at 35% of the width left of the legend, so measure the rendered legend.
+  useLayoutEffect(() => {
+    const r = legendRef.current?.getBoundingClientRect();
+    if (r) setLegendBox({ w: r.width, h: r.height });
+  }, [PW, data]);
   const pie = data.filter((t) => t.count > 0).sort((x, y) => y.count - x.count).map((t, i) => ({ name: labelOf(t.value), value: t.count, color: CHART_COLORS[i % CHART_COLORS.length]! }));
   if (!pie.length) return <div className={styles.chartBox}>No active property mix yet</div>;
 
   const total = pie.reduce((t, d) => t + d.value, 0);
   const summary = 'Active property mix totals ' + total + ' properties: ' + pie.map((d) => d.name + ' ' + d.value).join(', ') + '.';
   const maxLen = Math.max(...pie.map((d) => d.name.length));
-  const legendW = Math.ceil(16 + 12 + maxLen * 6.2 + 10);
+  const legendW = legendBox.w || Math.ceil(16 + 12 + maxLen * 6.2 + 10);
   const cx = 5 + (PW - 10 - legendW) * 0.35;
   const cy = 140;
   const pad = pie.length === 1 ? 0 : 2;
@@ -48,10 +55,12 @@ export function PropertiesDonut({ data }: { data: Array<{ value?: string; count:
           ))}
         </svg>
       )}
-      <div style={{ position: 'absolute', right: 5, top: '50%', transform: 'translateY(-50%)', paddingLeft: 16, fontSize: 11, lineHeight: 1.5 }}>
-        {pie.map((lg) => (
-          <div key={lg.name} style={{ display: 'flex', alignItems: 'center', gap: 4, marginRight: 10 }}>
-            <span style={{ display: 'inline-block', width: 8, height: 8, flexShrink: 0, borderRadius: 9999, background: lg.color }} />
+      <div ref={legendRef} style={{ position: 'absolute', right: 5, top: legendBox.h ? (280 - legendBox.h) / 2 : 0, visibility: legendBox.h ? 'visible' : 'hidden', paddingLeft: 16, fontSize: 11, lineHeight: 1.5 }}>
+        {[...pie].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)).map((lg) => (
+          <div key={lg.name} style={{ display: 'block', marginRight: 10 }}>
+            <svg width={8} height={8} viewBox="0 0 32 32" aria-hidden="true" style={{ display: 'inline-block', verticalAlign: 'middle', marginRight: 4 }}>
+              <path fill={lg.color} d="M16,0A16,16,0,1,1,-16,0A16,16,0,1,1,16,0" transform="translate(16, 16)" />
+            </svg>
             <span style={{ color: lg.color }}>{lg.name}</span>
           </div>
         ))}

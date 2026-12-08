@@ -34,14 +34,16 @@ test.describe('Dashboard modules · live navigation', () => {
     await expect(page.getByText(/derived from property addresses/i)).toHaveCount(0);
   });
 
-  test('Reports › Export shows scheduled exports panel', async ({ page }) => {
+  test('Reports › Export shows export form and recent exports', async ({ page }) => {
     await page.goto('/admin/reports/export');
-    await expect(page.getByText(/scheduled exports/i)).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole('heading', { name: 'Export Data' })).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole('heading', { name: 'Recent Exports' })).toBeVisible();
   });
 
   test('Properties templates empty mode has no SAMPLE mock id', async ({ page }) => {
     await page.goto('/admin/properties/templates');
-    await page.getByRole('button', { name: /empty template/i }).click();
+    await page.getByRole('button', { name: 'Empty', exact: true }).click();
+    await expect(page.getByText('Empty template', { exact: true })).toBeVisible({ timeout: 20_000 });
     await page.waitForTimeout(1000);
     await expect(page.getByText('SAMPLE-1')).toHaveCount(0);
   });

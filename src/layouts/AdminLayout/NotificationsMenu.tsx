@@ -64,12 +64,12 @@ export function NotificationsMenu({ open, setOpen }: { open: boolean; setOpen: (
           )}
           {list.length > 0 && (
             <ul className={styles.nList}>
-              {list.map((n, i) => (
+              {list.map((n) => (
                 <li key={n.id}>
                   <button
                     type="button"
                     className={styles.nItem}
-                    style={{ borderBottom: i === list.length - 1 ? 0 : '1px solid #e2e8f0', background: n.read ? 'transparent' : 'rgba(239,246,255,0.4)' }}
+                    style={{ background: n.read ? 'transparent' : 'rgba(239,246,255,0.4)' }}
                     onClick={() => {
                       if (!n.read) markRead.mutate([n.id]);
                       setOpen(false);

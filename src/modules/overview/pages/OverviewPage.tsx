@@ -1,8 +1,11 @@
 import { useNavigate } from 'react-router-dom';
+import { ChangeTag } from '../../../components/ui/ChangeTag';
 import { Icon } from '../../../components/ui/Icon';
 import { useViewport } from '../../../hooks/useViewport';
 import { price } from '../../../lib/format';
 import { EnquiriesChart } from '../components/EnquiriesChart';
+import { OverviewCareSection } from '../../../components/care/OverviewCareSection';
+import { OverviewOrganicSection } from '../../../components/organic/OverviewOrganicSection';
 import { PropertiesDonut } from '../components/PropertiesDonut';
 import { ActivityFeed, KpiCard, Panel, PendingApprovalsTable, RecentEnquiriesTable, SlaCard, TodaySchedule } from '../components/OverviewWidgets';
 import { PingDot } from '../../../components/ui/Skeleton';
@@ -39,18 +42,18 @@ export function OverviewPage() {
           <div className={styles.heroRow} style={{ flexDirection: isLg ? 'row' : 'column', alignItems: isLg ? 'center' : 'stretch' }}>
             <div>
               <p className={styles.eyebrow}>Admin Command Center</p>
-              <h1 className={styles.heroTitle}>BuiltGlory Overview</h1>
+              <h1 className={styles.heroTitle}>BuiltGlory Overview <ChangeTag kind="update" /></h1>
               <p className={styles.heroText}>Monitor enquiries, sales movement, acquisition health, revenue, and SLA response risk from one workspace.</p>
               <div className={styles.status}>
                 {loading && (
                   <span className={styles.pill} style={{ background: '#f1f5f9', color: '#64748b' }}>Loading backend overview</span>
                 )}
                 {!loading && !error && (
-                  <span className={styles.pill} style={{ background: '#f0fdf4', fontWeight: 500, color: '#15803d' }}><Icon name="check-circle" size={12} />Live backend overview</span>
+                  <span className={styles.pill} style={{ background: '#f0fdf4', fontWeight: 500, color: '#008236' }}><Icon name="check-circle" size={12} />Live backend overview</span>
                 )}
                 {error && (
                   <>
-                    <span className={styles.pill} style={{ background: '#fef2f2', fontWeight: 500, color: '#b91c1c' }}><Icon name="alert-circle" size={12} />Could not load dashboard overview.</span>
+                    <span className={styles.pill} style={{ background: '#fef2f2', fontWeight: 500, color: '#c10007' }}><Icon name="alert-circle" size={12} />Could not load dashboard overview.</span>
                     <button type="button" className={styles.retry} onClick={() => void refetch()}><Icon name="refresh-cw" size={12} />Retry</button>
                   </>
                 )}
@@ -62,7 +65,7 @@ export function OverviewPage() {
                 <span className={styles.quickLbl}>New enquiries</span>
               </button>
               <button type="button" className={styles.quickBtn} onClick={() => navigate('/admin/sales/stagepayment')}>
-                <span className={styles.quickVal}>{kpis.stagePaymentDeals ?? q.stagePayments.length}</span>
+                <span className={styles.quickVal}>{kpis.tokenPaidDeals ?? q.stagePayments.length}</span>
                 <span className={styles.quickLbl}>Stage payments</span>
               </button>
               <button type="button" className={styles.quickBtn} onClick={() => navigate('/admin/enquiries/interior')}>
@@ -75,11 +78,15 @@ export function OverviewPage() {
       </div>
 
       <div className={styles.grid} style={{ alignItems: 'stretch', gridTemplateColumns: L.kpiCols }}>
-        <KpiCard loading={loading} label="Total Properties" value={String(kpis.activeProperties ?? 0)} subtitle={(kpis.featuredProperties ?? 0) + ' featured · ' + (kpis.upcomingProperties ?? 0) + ' upcoming'} icon="building-2" gradient="linear-gradient(to bottom right, #3b82f6, #2563eb)" to="/admin/properties/all" valueSize={L.kpiSize} />
-        <KpiCard loading={loading} label="Total Enquiries" value={String(kpis.newEnquiries ?? q.enquiries.length)} subtitle={(kpis.overdueCallbacks ?? 0) + ' overdue callbacks · ' + (kpis.openSupportTickets ?? 0) + ' open tickets'} icon="message-square" gradient="linear-gradient(to bottom right, #22c55e, #16a34a)" to="/admin/enquiries/buy" valueSize={L.kpiSize} />
-        <KpiCard loading={loading} label="Active Deals" value={String(activeDeals)} subtitle={pc(['negotiation']) + ' in negotiation · ' + (kpis.closedDeals ?? 0) + ' closed'} icon="handshake" gradient="linear-gradient(to bottom right, #f97316, #ea580c)" to="/admin/sales/all" valueSize={L.kpiSize} />
-        <KpiCard loading={loading} label="Revenue This Month" value={price(kpis.revenue ?? 0)} subtitle="Backend reported revenue" icon="trending-up" gradient="linear-gradient(to bottom right, #a855f7, #9333ea)" to="/admin/reports/revenue" valueSize={L.kpiSize} />
+        <KpiCard loading={loading} label="Total Properties" value={String(kpis.activeProperties ?? 0)} subtitle={(kpis.featuredProperties ?? 0) + ' featured · ' + (kpis.upcomingProperties ?? 0) + ' upcoming'} icon="building-2" gradient="linear-gradient(to bottom right, #2b7fff, #155dfc)" to="/admin/properties/all" valueSize={L.kpiSize} />
+        <KpiCard loading={loading} label="Total Enquiries" value={String(kpis.newEnquiries ?? q.enquiries.length)} subtitle={(kpis.overdueCallbacks ?? 0) + ' overdue callbacks · ' + (kpis.openSupportTickets ?? 0) + ' open tickets'} icon="message-square" gradient="linear-gradient(to bottom right, #00c950, #00a63e)" to="/admin/enquiries/buy" valueSize={L.kpiSize} />
+        <KpiCard loading={loading} label="Active Deals" value={String(activeDeals)} subtitle={pc(['negotiation']) + ' in negotiation · ' + (kpis.closedDeals ?? 0) + ' closed'} icon="handshake" gradient="linear-gradient(to bottom right, #ff6900, #f54a00)" to="/admin/sales/all" valueSize={L.kpiSize} />
+        <KpiCard loading={loading} label="Revenue This Month" value={price(kpis.revenue ?? 0)} subtitle="Backend reported revenue" icon="trending-up" gradient="linear-gradient(to bottom right, #ad46ff, #9810fa)" to="/admin/reports/revenue" valueSize={L.kpiSize} />
       </div>
+
+      <OverviewCareSection />
+
+      <OverviewOrganicSection />
 
       <section className={styles.section}>
         <div className={styles.secHead}>
@@ -132,14 +139,14 @@ export function OverviewPage() {
       </section>
 
       <section className={styles.section}>
-        <div style={{ marginBottom: 16 }}>
+        <div style={{ marginBottom: 4 }}>
           <h2 className={styles.secTitle}>SLA Tracker</h2>
           <p className={styles.secSub}>Response time monitoring</p>
         </div>
         <div className={styles.grid} style={{ gridTemplateColumns: L.slaCols }}>
-          <SlaCard loading={loading} title="Interior Inquiries" subtitle={(ov?.slaLimits?.interior ?? 24) + 'hr response SLA'} icon="clock" iconColor="#f97316" list={q.interiorLeads} viewAllHref="/admin/enquiries/interior" viewAllLabel="View All Interior Leads →" call />
-          <SlaCard loading={loading} title="Stage Payment Requests" subtitle={(ov?.slaLimits?.stagePayment ?? 4) + 'hr response SLA'} icon="credit-card" iconColor="#3b82f6" list={q.stagePayments} viewAllHref="/admin/sales/stagepayment" viewAllLabel="View All Stage Payments →" />
-          <SlaCard loading={loading} title="Enquiry Response SLA" subtitle={(ov?.slaLimits?.enquiry ?? 2) + 'hr response SLA'} icon="message-square" iconColor="#22c55e" list={q.enquiries} viewAllHref="/admin/enquiries/buy" viewAllLabel="Enquiries → Buy Enquiries" />
+          <SlaCard loading={loading} title="Interior Inquiries" subtitle={(ov?.slaLimits?.interior ?? 24) + 'hr response SLA'} icon="clock" iconColor="#ff6900" list={q.interiorLeads} viewAllHref="/admin/enquiries/interior" viewAllLabel="View All Interior Leads →" call />
+          <SlaCard loading={loading} title="Stage Payment Requests" subtitle={(ov?.slaLimits?.stagePayment ?? 4) + 'hr response SLA'} icon="credit-card" iconColor="#2b7fff" list={q.stagePayments} viewAllHref="/admin/sales/stagepayment" viewAllLabel="View All Stage Payments →" />
+          <SlaCard loading={loading} title="Enquiry Response SLA" subtitle={(ov?.slaLimits?.enquiry ?? 2) + 'hr response SLA'} icon="message-square" iconColor="#00c950" list={q.enquiries} viewAllHref="/admin/enquiries/buy" viewAllLabel="Enquiries → Buy Enquiries" />
         </div>
       </section>
     </div>

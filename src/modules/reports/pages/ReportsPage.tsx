@@ -1,684 +1,2024 @@
-import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type ReactNode } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
-import { ReportChart } from '../../../components/charts/ReportChart';
-import { DataTable, type Row, type TableState } from '../../../components/tables/DataTable';
-import { Icon } from '../../../components/ui/Icon';
-import { Skeleton } from '../../../components/ui/Skeleton';
-import { useSession } from '../../../hooks/useSession';
-import { useViewport } from '../../../hooks/useViewport';
-import { formatApiError, saveBlob } from '../../../lib/apiClient';
-import { acqStage, badge, date, dateTime, initials, price, relativeLong, salesStage, statusLabel, typeLabel } from '../../../lib/format';
-import { listAcquisitions } from '../../../services/acquisitions';
-import { listSellRequests } from '../../../services/enquiries';
-import { countRecords, createReportExport, createReportSchedule, downloadReportExport, getAcquisitionAnalytics, getRevenueAnalytics, getSalesAnalytics, listReportExports, listReportSchedules, type CountPath } from '../../../services/reports';
-import { listSalesDeals } from '../../../services/sales';
-import { toast } from '../../../store/uiStore';
-import type { ExportFormat, ExportReportType, ReportExport, ScheduleFrequency, ScheduleReportType } from '../../../types/reports';
-import styles from './Reports.module.css';
+import { useCallback, useEffect, useMemo, useState, type ComponentType } from 'react'
+import { Link, useLocation } from 'react-router-dom'
+import {
+  BarChart2,
+  Building,
+  Building2,
+  Handshake,
+  Target,
+  TrendingDown,
+  TrendingUp,
+  Users,
+  Wallet,
+} from 'lucide-react'
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Legend,
+  Line,
+  LineChart,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts'
+import { Badge } from '@/components/base/badge'
+import { Button } from '@/components/base/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/base/card'
+import {
+  createAdminReportExport,
+  downloadAdminReportExportFile,
+  getAcquisitionAnalytics,
+  getAdminReportExport,
+  getPropertyTypeLabel,
+  getRevenueAnalytics,
+  getSalesAnalytics,
+  listAdminReportExports,
+  listAdminReportProperties,
+  listAdminReportUsers,
+  type AcquisitionAnalytics,
+  type ReportExportRequest,
+  type ReportProperty,
+  type ReportUser,
+  type RevenueAnalytics,
+  type SalesAnalytics,
+} from '@/api/adminReports'
+import {
+  formatPrice,
+  getSalesStageLabel,
+  listAdminSalesDeals,
+  type SalesDeal,
+} from '@/api/adminSales'
+import {
+  formatPrice as formatAcqPrice,
+  getStageLabel,
+  listAdminAcquisitions,
+  type Acquisition,
+  type AcquisitionStage,
+} from '@/api/adminAcquisitions'
+import { listAdminSellRequests, type SellRequest } from '@/api/adminEnquiries'
+import { cn } from '@/lib/utils'
+import { chartHasNumericData } from '@/lib/edgeCases'
+import { formatAdminApiError, readAdminSession } from '@/api/admin'
 
-type Tab = 'sales' | 'acquisition' | 'revenue' | 'export';
-type Period = 'week' | 'month' | 'quarter' | 'year' | 'custom';
+type ReportTab = 'sales' | 'acquisition' | 'revenue' | 'export'
+type DateRangeKey = 'week' | 'month' | 'quarter' | 'year' | 'custom'
+type PropertyTypeFilter =
+  | 'all'
+  | 'plot'
+  | 'apartment'
+  | 'residential'
+  | 'commercial'
+  | 'villa'
+  | 'other'
 
-const TYPE_OPTS = ['All Types', 'Plot', 'Apartment', 'Residential', 'Commercial', 'Villa', 'Other'];
-const MAIN_TYPES: Record<string, string> = { Plot: 'plot', Apartment: 'apartment', Residential: 'residential', Commercial: 'commercial', Villa: 'villa' };
-const ACTIVE_STAGES = ['active_leads', 'site_visits', 'negotiation', 'token_payment', 'full_payment', 'stage_payment', 'interior_design', 'documentation', 're_engagement'];
-const D = 864e5;
-const SUBTITLES: Record<'sales' | 'acquisition' | 'revenue', string> = {
-  sales: 'Deal flow, pipeline value and closed revenue',
-  acquisition: 'Sourcing funnel, acquisition cost and inventory',
-  revenue: 'Collections against acquisition cost',
-};
+const DATE_RANGES: { key: DateRangeKey; label: string }[] = [
+  { key: 'week', label: 'This Week' },
+  { key: 'month', label: 'This Month' },
+  { key: 'quarter', label: 'This Quarter' },
+  { key: 'year', label: 'This Year' },
+  { key: 'custom', label: 'Custom' },
+]
 
-const ymd = (d: Date) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-function rangeOf(period: Period, from: string, to: string) {
-  const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  if (period === 'week') d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-  if (period === 'month') d.setDate(1);
-  if (period === 'quarter') d.setMonth(Math.floor(d.getMonth() / 3) * 3, 1);
-  if (period === 'year') d.setMonth(0, 1);
-  if (period === 'custom') return { from: from || undefined, to: to || undefined };
-  return { from: ymd(d), to: ymd(new Date()) };
+const PROPERTY_TYPE_OPTIONS: { value: PropertyTypeFilter; label: string }[] = [
+  { value: 'all', label: 'All Types' },
+  { value: 'plot', label: 'Plot' },
+  { value: 'apartment', label: 'Apartment' },
+  { value: 'residential', label: 'Residential' },
+  { value: 'commercial', label: 'Commercial' },
+  { value: 'villa', label: 'Villa' },
+  { value: 'other', label: 'Other' },
+]
+
+const STAGE_CHART_COLORS: Record<AcquisitionStage, string> = {
+  pending_review: '#3b82f6',
+  site_inspection: '#8b5cf6',
+  valuation: '#f97316',
+  negotiation: '#eab308',
+  token_to_seller: '#22c55e',
+  documentation: '#14b8a6',
+  seller_payout: '#6366f1',
+  acquired: '#15803d',
+  rejected: '#ef4444',
+  on_hold: '#94a3b8',
 }
-const monthLabel = (m: string) => {
-  const t = Date.parse(/^\d{4}-\d{2}$/.test(m) ? m + '-01T12:00:00' : m);
-  return isNaN(t) ? m : new Date(t).toLocaleDateString('en-IN', { month: 'short' });
-};
-const short = (v: number) => (v >= 1e7 ? (v / 1e7).toFixed(1) + 'Cr' : v >= 1e5 ? Math.round(v / 1e5) + 'L' : String(Math.round(v)));
-const count = (v: number) => String(Math.round(v * 10) / 10);
-const emptyOf = (title: string, text = '') => ({ icon: 'inbox', title, text });
 
-interface Kpi {
-  label: string;
-  value: string;
-  sub: string;
-  color: string;
+const PROPERTY_TYPE_CHART_COLORS: Record<PropertyTypeFilter, string> = {
+  all: '#64748b',
+  apartment: '#3b82f6',
+  villa: '#22c55e',
+  plot: '#f59e0b',
+  commercial: '#8b5cf6',
+  residential: '#14b8a6',
+  other: '#64748b',
 }
 
-interface TableSpec {
-  title: string;
-  note?: string;
-  columns: string[];
-  rows: Row[];
-  state: TableState;
-  empty: { icon: string; title: string; text: string };
-  minWidth: string;
+const CHART_TOOLTIP = {
+  borderRadius: '8px',
+  border: '1px solid var(--border)',
+  fontSize: '12px',
+}
+
+const EXPORT_FIELD_OPTIONS: Record<string, string[]> = {
+  properties: [
+    'ID',
+    'Title',
+    'Type',
+    'Price',
+    'Status',
+    'Location',
+    'Added Date',
+  ],
+  users: ['ID', 'Name', 'Phone', 'Email', 'Type', 'Registered'],
+  sales: ['Deal ID', 'Buyer', 'Property', 'Stage', 'Amount', 'Date'],
+  acquisitions: ['ID', 'Property', 'Seller', 'Stage', 'Price', 'Date'],
+}
+
+function getReportTab(pathname: string): ReportTab {
+  if (pathname.includes('/reports/acquisition')) return 'acquisition'
+  if (pathname.includes('/reports/revenue')) return 'revenue'
+  if (pathname.includes('/reports/export')) return 'export'
+  return 'sales'
+}
+
+function normalizePropertyType(type: string): PropertyTypeFilter {
+  const t = type.toLowerCase()
+  if (t.includes('villa')) return 'villa'
+  if (t.includes('plot') || t === 'land') return 'plot'
+  if (t.includes('apartment')) return 'apartment'
+  if (t.includes('commercial') || t.includes('office') || t.includes('shop'))
+    return 'commercial'
+  if (t.includes('residential') || t.includes('house')) return 'residential'
+  return 'other'
+}
+
+function matchesPropertyType(type: string, filter: PropertyTypeFilter) {
+  if (filter === 'all') return true
+  return normalizePropertyType(type) === filter
+}
+
+function monthInput(date: Date) {
+  return date.toISOString().slice(0, 7)
+}
+
+function defaultMonthStart() {
+  const now = new Date()
+  return `${monthInput(now)}-01`
+}
+
+function defaultMonthEnd() {
+  return new Date().toISOString().slice(0, 10)
+}
+
+function isInDateRange(iso: string | null, range: DateRangeKey, customFrom: string, customTo: string) {
+  if (!iso) return range !== 'custom'
+  const d = new Date(iso)
+  const now = new Date()
+  if (range === 'custom') {
+    if (customFrom && d < new Date(customFrom)) return false
+    if (customTo && d > new Date(`${customTo}T23:59:59`)) return false
+    return true
+  }
+  if (range === 'week') {
+    const weekAgo = new Date(now)
+    weekAgo.setDate(weekAgo.getDate() - 7)
+    return d >= weekAgo
+  }
+  if (range === 'month') {
+    return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear()
+  }
+  if (range === 'quarter') {
+    const q = Math.floor(now.getMonth() / 3)
+    const dq = Math.floor(d.getMonth() / 3)
+    return dq === q && d.getFullYear() === now.getFullYear()
+  }
+  return d.getFullYear() === now.getFullYear()
+}
+
+function dateRangeParams(range: DateRangeKey, customFrom: string, customTo: string) {
+  const now = new Date()
+  if (range === 'custom') {
+    return { from: customFrom || undefined, to: customTo || undefined }
+  }
+  if (range === 'week') {
+    const from = new Date(now)
+    from.setDate(from.getDate() - 7)
+    return { from: from.toISOString(), to: now.toISOString() }
+  }
+  if (range === 'month') {
+    return {
+      from: new Date(now.getFullYear(), now.getMonth(), 1).toISOString(),
+      to: now.toISOString(),
+    }
+  }
+  if (range === 'quarter') {
+    const quarterStart = Math.floor(now.getMonth() / 3) * 3
+    return {
+      from: new Date(now.getFullYear(), quarterStart, 1).toISOString(),
+      to: now.toISOString(),
+    }
+  }
+  return {
+    from: new Date(now.getFullYear(), 0, 1).toISOString(),
+    to: now.toISOString(),
+  }
+}
+
+function monthKey(iso: string | null) {
+  if (!iso) return null
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return null
+  return date.toLocaleDateString('en-IN', { month: 'short' })
+}
+
+function monthSortKey(iso: string | null) {
+  if (!iso) return ''
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  return monthInput(date)
+}
+
+function formatMonthLabel(value: string) {
+  const date = new Date(`${value}-01T00:00:00`)
+  if (Number.isNaN(date.getTime())) return value
+  return date.toLocaleDateString('en-IN', { month: 'short' })
+}
+
+function formatDealType(type: string) {
+  return getPropertyTypeLabel(type)
+}
+
+function formatClosedDate(deal: SalesDeal) {
+  if (!deal.closedAt) return '—'
+  return new Date(deal.closedAt).toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  })
+}
+
+function paymentTypeLabel(deal: SalesDeal) {
+  if (!deal.paymentType) return '—'
+  if (deal.paymentType === 'full') return 'Full Payment'
+  if (deal.paymentType === 'stage') return 'Stage Payment'
+  return deal.paymentType
+}
+
+function formatRate(numerator: number, denominator: number) {
+  if (denominator <= 0) return '—'
+  return `${((numerator / denominator) * 100).toFixed(1)}%`
+}
+
+function percentOf(value: number, total: number) {
+  if (total <= 0) return 0
+  return Number(((value / total) * 100).toFixed(1))
+}
+
+function buildTypeDonut<T>(
+  items: T[],
+  valueOf: (item: T) => number,
+  typeOf: (item: T) => string,
+) {
+  const totals = new Map<PropertyTypeFilter, number>()
+  let total = 0
+  for (const item of items) {
+    const amount = valueOf(item)
+    if (amount <= 0) continue
+    const type = normalizePropertyType(typeOf(item))
+    totals.set(type, (totals.get(type) ?? 0) + amount)
+    total += amount
+  }
+  return Array.from(totals.entries()).map(([type, value]) => ({
+    name: getPropertyTypeLabel(type),
+    value: percentOf(value, total),
+    color: PROPERTY_TYPE_CHART_COLORS[type],
+  }))
+}
+
+function ComparedPropertyRow({ property }: { property: ReportProperty }) {
+  const enquiryRate = formatRate(property.enquiries, property.views)
+  const conversion = formatRate(property.visits, property.enquiries)
+
+  return (
+    <tr className="border-b border-border hover:bg-muted/30">
+      <td className="px-3 py-3">
+        <p className="font-medium">{property.title}</p>
+        <p className="text-xs text-muted-foreground">
+          {getPropertyTypeLabel(property.type)} · {property.locality}
+        </p>
+      </td>
+      <td className="px-3 py-3 font-semibold text-orange-700">{property.compareCount}</td>
+      <td className="px-3 py-3 text-muted-foreground">{enquiryRate}</td>
+      <td className="px-3 py-3 text-muted-foreground">{conversion}</td>
+      <td className="px-3 py-3">
+        <Link
+          to={`/admin/properties/${property.id}`}
+          className="text-primary hover:underline"
+        >
+          View →
+        </Link>
+      </td>
+    </tr>
+  )
+}
+
+function ReportsSkeleton() {
+  return (
+    <div className="space-y-6">
+      <div className="flex gap-2">
+        {Array.from({ length: 5 }).map((_, i) => (
+          <div key={i} className="h-9 w-24 animate-pulse rounded-full bg-muted" />
+        ))}
+      </div>
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <div key={i} className="h-24 animate-pulse rounded-xl bg-muted" />
+        ))}
+      </div>
+      <div className="grid gap-6 lg:grid-cols-2">
+        <div className="h-[320px] animate-pulse rounded-xl bg-muted" />
+        <div className="h-[320px] animate-pulse rounded-xl bg-muted" />
+      </div>
+    </div>
+  )
+}
+
+function EmptyChartState() {
+  return (
+    <div className="flex h-[300px] flex-col items-center justify-center text-muted-foreground">
+      <BarChart2 className="mb-2 size-10 opacity-30" />
+      <p className="text-sm">No data for selected period</p>
+      <p className="mt-1 text-xs">Try a different date range</p>
+    </div>
+  )
+}
+
+function StatCard({
+  label,
+  value,
+  icon: Icon,
+  iconWrapClass,
+}: {
+  label: string
+  value: string
+  icon: ComponentType<{ className?: string }>
+  iconWrapClass: string
+}) {
+  return (
+    <Card>
+      <CardContent className="flex items-center gap-4 p-4">
+        <div
+          className={cn(
+            'flex size-11 shrink-0 items-center justify-center rounded-lg',
+            iconWrapClass,
+          )}
+        >
+          <Icon className="size-5" />
+        </div>
+        <div className="min-w-0">
+          <p className="text-xs text-muted-foreground">{label}</p>
+          <p className="truncate text-xl font-bold text-foreground">{value}</p>
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
+
+function DonutChartCard({
+  title,
+  data,
+  empty,
+}: {
+  title: string
+  data: { name: string; value: number; color: string }[]
+  empty?: boolean
+}) {
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-base">{title}</CardTitle>
+      </CardHeader>
+      <CardContent>
+        {empty || !chartHasNumericData(data, ['value']) ? (
+          <EmptyChartState />
+        ) : (
+          <div className="h-[300px] w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <PieChart>
+                <Pie
+                  data={data}
+                  cx="35%"
+                  cy="50%"
+                  innerRadius={55}
+                  outerRadius={90}
+                  paddingAngle={2}
+                  dataKey="value"
+                >
+                  {data.map((entry) => (
+                    <Cell key={entry.name} fill={entry.color} />
+                  ))}
+                </Pie>
+                <Tooltip
+                  formatter={(value) => [`${value ?? 0}%`]}
+                  contentStyle={CHART_TOOLTIP}
+                />
+                <Legend
+                  layout="vertical"
+                  align="right"
+                  verticalAlign="middle"
+                  iconType="circle"
+                  iconSize={8}
+                  wrapperStyle={{ fontSize: '11px', paddingLeft: '16px' }}
+                />
+              </PieChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  )
 }
 
 export function ReportsPage() {
-  const { pathname } = useLocation();
-  const tab = (['sales', 'acquisition', 'revenue', 'export'].find((t) => pathname.endsWith('/' + t)) || 'sales') as Tab;
-  return tab === 'export' ? <ExportView /> : <AnalyticsView key={tab} tab={tab} />;
-}
+  const { pathname } = useLocation()
+  const tab = getReportTab(pathname)
 
-function KpiGrid({ kpis, cols }: { kpis: Kpi[]; cols: string }) {
-  return (
-    <div className={styles.grid} style={{ gridTemplateColumns: cols }}>
-      {kpis.map((k) => (
-        <div key={k.label} className={styles.kpi}>
-          <div className={styles.kpiBar} />
-          <p className={styles.kpiLabel}>{k.label}</p>
-          <p className={styles.kpiValue} style={{ color: k.color }}>{k.value}</p>
-          <p className={styles.kpiSub}>{k.sub}</p>
-        </div>
-      ))}
-    </div>
-  );
-}
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [salesDeals, setSalesDeals] = useState<SalesDeal[]>([])
+  const [acquisitions, setAcquisitions] = useState<Acquisition[]>([])
+  const [sellRequests, setSellRequests] = useState<SellRequest[]>([])
+  const [properties, setProperties] = useState<ReportProperty[]>([])
+  const [users, setUsers] = useState<ReportUser[]>([])
+  const [exportJobs, setExportJobs] = useState<ReportExportRequest[]>([])
+  const [salesAnalytics, setSalesAnalytics] = useState<SalesAnalytics | null>(null)
+  const [acquisitionAnalytics, setAcquisitionAnalytics] = useState<AcquisitionAnalytics | null>(null)
+  const [revenueAnalytics, setRevenueAnalytics] = useState<RevenueAnalytics | null>(null)
+  const [dateRange, setDateRange] = useState<DateRangeKey>('month')
+  const [customFrom, setCustomFrom] = useState(defaultMonthStart)
+  const [customTo, setCustomTo] = useState(defaultMonthEnd)
+  const [propertyType, setPropertyType] = useState<PropertyTypeFilter>('all')
+  const [toast, setToast] = useState<string | null>(null)
 
-function StateCard({ kind, onRetry }: { kind: 'error' | 'empty'; onRetry?: () => void }) {
-  return (
-    <div className={styles.stateCard}>
-      {kind === 'error' ? (
-        <>
-          <span style={{ display: 'inline-flex', color: 'rgba(220,38,38,0.7)' }}><Icon name="alert-circle" size={48} /></span>
-          <p className={styles.stateTitle} style={{ marginTop: 12 }}>Unable to load reports</p>
-          <button type="button" className={styles.retry} onClick={onRetry}>Retry</button>
-        </>
-      ) : (
-        <>
-          <span style={{ display: 'inline-flex', color: 'rgba(100,116,139,0.4)' }}><Icon name="bar-chart-2" size={64} stroke={1.5} /></span>
-          <p className={styles.stateTitle} style={{ marginTop: 16 }}>No data for selected period</p>
-          <p className={styles.muted}>Try a different date range</p>
-        </>
-      )}
-    </div>
-  );
-}
+  const [customExportType, setCustomExportType] = useState('properties')
+  const [exportFields, setExportFields] = useState<Set<string>>(
+    () => new Set(EXPORT_FIELD_OPTIONS.properties),
+  )
+  const [exportFormat, setExportFormat] = useState<'csv' | 'xlsx' | 'pdf'>('csv')
+  const [exportEmail, setExportEmail] = useState(
+    () => readAdminSession()?.admin.email ?? 'admin@builtglory.com',
+  )
+  const [exporting, setExporting] = useState(false)
 
-function Header({ title, subtitle, children }: { title: string; subtitle: string; children?: ReactNode }) {
-  return (
-    <div className={styles.head}>
-      <div>
-        <h2 className={styles.title}>{title}</h2>
-        <p className={styles.subtitle}>{subtitle}</p>
-      </div>
-      {children}
-    </div>
-  );
-}
+  const estimatedExportRows = useMemo(() => {
+    const estimates: Record<string, number> = {
+      properties: properties.length,
+      users: users.length,
+      sales: salesDeals.length,
+      acquisitions: acquisitions.length,
+    }
+    return estimates[customExportType] ?? 0
+  }, [customExportType, properties.length, users.length, salesDeals.length, acquisitions.length])
 
-function AnalyticsView({ tab }: { tab: Exclude<Tab, 'export'> }) {
-  const navigate = useNavigate();
-  const { vw } = useViewport();
-  const [period, setPeriod] = useState<Period>('month');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
-  const [typeF, setTypeF] = useState('All Types');
-  const range = rangeOf(period, from, to);
-  const propertyType = MAIN_TYPES[typeF];
-  const query = { ...range, ...(propertyType ? { propertyType } : {}) };
-  const typeOk = (t: string) => typeF === 'All Types' || (typeF === 'Other' ? !Object.values(MAIN_TYPES).includes(t) : MAIN_TYPES[typeF] === t);
-  const inRange = (v: string | null | undefined) => {
-    if (!v) return false;
-    const t = Date.parse(v);
-    return (!range.from || t >= Date.parse(range.from + 'T00:00:00')) && (!range.to || t <= Date.parse(range.to + 'T23:59:59'));
-  };
+  const isLargeExport = estimatedExportRows > 10000
+  const [exportFrom, setExportFrom] = useState(defaultMonthStart)
+  const [exportTo, setExportTo] = useState(defaultMonthEnd)
+  const showToast = useCallback((msg: string) => setToast(msg), [])
 
-  const salesQ = useQuery({ queryKey: ['report', 'sales', query], queryFn: ({ signal }) => getSalesAnalytics(query, signal), enabled: tab === 'sales' });
-  const acqQ = useQuery({ queryKey: ['report', 'acquisition', query], queryFn: ({ signal }) => getAcquisitionAnalytics(query, signal), enabled: tab === 'acquisition' });
-  const revQ = useQuery({ queryKey: ['report', 'revenue', query], queryFn: ({ signal }) => getRevenueAnalytics(query, signal), enabled: tab === 'revenue' });
-  const dealsQ = useQuery({ queryKey: ['sales-deals'], queryFn: ({ signal }) => listSalesDeals(signal), enabled: tab === 'sales' });
-  const acqListQ = useQuery({ queryKey: ['acquisitions'], queryFn: ({ signal }) => listAcquisitions(signal), enabled: tab === 'acquisition' });
-  const sellQ = useQuery({ queryKey: ['sell-requests'], queryFn: ({ signal }) => listSellRequests(signal), enabled: tab === 'acquisition' });
-  const q = tab === 'sales' ? salesQ : tab === 'acquisition' ? acqQ : revQ;
+  const loadReports = useCallback(async () => {
+    const session = readAdminSession()
+    if (!session?.accessToken) {
+      setLoadError('Admin session expired. Please sign in again.')
+      setLoading(false)
+      return
+    }
 
-  const title = 'Reports';
-  const subtitle = SUBTITLES[tab];
-  let kpis: Kpi[] = [];
-  let charts: ReactNode[] = [];
-  let tables: TableSpec[] = [];
-  let hasData = false;
-  const listState = (lq: { isPending: boolean; isError: boolean }, n: number): TableState => (lq.isPending ? 'loading' : lq.isError ? 'error' : n ? 'normal' : 'empty');
-
-  if (tab === 'sales' && salesQ.data) {
-    const a = salesQ.data;
-    const deals = (dealsQ.data?.items ?? []).filter((d) => typeOk(d.propertyType));
-    const active = deals.filter((d) => ACTIVE_STAGES.includes(d.stage));
-    const closedP = deals.filter((d) => d.stage === 'closed' && inRange(d.closedAt));
-    const negotiation = a.pipelineByStage.find((s) => s.stage === 'negotiation')?.count ?? active.filter((d) => d.stage === 'negotiation').length;
-    const months = (a.monthlyDealActivity.length ? a.monthlyDealActivity.map((m) => m.month) : a.monthlyClosedDeals.map((m) => m.month));
-    const compared = a.propertyComparison.slice().sort((x, y) => y.compareCount - x.compareCount).slice(0, 6);
-    kpis = [
-      { label: 'Active Deals', value: String(a.stats.pipelineCount ?? active.length), sub: negotiation + ' in negotiation', color: '#0f172a' },
-      { label: 'Pipeline Value', value: price(a.stats.pipelineValue ?? active.reduce((t, d) => t + (d.agreedPrice || d.listedPrice), 0)), sub: 'Agreed or listed price of open deals', color: '#0f172a' },
-      { label: 'Deals Closed', value: String(a.stats.count), sub: 'In selected period', color: '#15803d' },
-      { label: 'Closed Revenue', value: price(a.stats.revenue), sub: 'Agreed value of closed deals', color: '#7e22ce' },
-    ];
-    charts = [
-      <ReportChart
-        key="activity"
-        kind="bar"
-        title="Deal Activity by Month"
-        categories={months.map(monthLabel)}
-        series={[
-          { name: 'Created', color: '#3b82f6', values: months.map((m) => a.monthlyDealActivity.find((x) => x.month === m)?.deals ?? 0) },
-          { name: 'Closed', color: '#22c55e', values: months.map((m) => a.monthlyClosedDeals.find((x) => x.month === m)?.deals ?? 0) },
-        ]}
-        format={count}
-      />,
-      <ReportChart key="type" kind="donut" title="Revenue by Property Type" items={a.revenueByType.map((r) => ({ label: typeLabel(r.type) || 'Other', value: r.revenue })).sort((x, y) => y.value - x.value)} format={price} />,
-    ];
-    tables = [
-      {
-        title: 'Most Compared Properties',
-        note: 'Comparison analytics from app (B-15)',
-        columns: ['Property', 'Compare Count', 'Enquiry Rate', 'Conversion', 'Actions'],
-        minWidth: '760px',
-        state: compared.length ? 'normal' : 'empty',
-        empty: emptyOf('No comparison data available'),
-        rows: compared.map((p) => ({
-          key: p.id,
-          onClick: () => navigate('/admin/properties/' + p.id),
-          cells: [
-            { thumb: p.photo, title: p.title, strong: true, sub: [p.locality, p.city].filter(Boolean).join(', ') },
-            { title: String(p.compareCount), strong: true },
-            { title: (p.views ? ((p.enquiries / p.views) * 100).toFixed(1) : '0.0') + '%' },
-            { title: (p.enquiries ? ((p.visits / p.enquiries) * 100).toFixed(0) : '0') + '%' },
-            { actions: [{ label: 'View →', onClick: () => navigate('/admin/properties/' + p.id) }] },
-          ],
+    setLoading(true)
+    setLoadError(null)
+    try {
+      const [salesResult, acquisitionResult, propertyResult, userResult, exportResult, sellRequestResult] =
+        await Promise.all([
+        listAdminSalesDeals(session.accessToken, { limit: 100, sort: 'newest' }),
+        listAdminAcquisitions(session.accessToken, { limit: 100, sort: 'newest' }),
+        listAdminReportProperties(session.accessToken, { limit: 100, sort: 'newest' }),
+        listAdminReportUsers(session.accessToken, { limit: 100, sort: 'newest' }),
+        listAdminReportExports(session.accessToken).catch(() => ({ data: [] as ReportExportRequest[] })),
+        listAdminSellRequests(session.accessToken, { limit: 100, sort: 'newest' }).catch(() => ({
+          data: [] as SellRequest[],
         })),
-      },
-      {
-        title: 'Active Deals',
-        columns: ['Buyer', 'Property', 'Stage', 'Agreed Price', 'Last Activity', 'Actions'],
-        minWidth: '900px',
-        state: listState(dealsQ, active.length),
-        empty: emptyOf('No active deals'),
-        rows: active.slice(0, 10).map((d) => ({
-          key: d.id,
-          onClick: () => navigate('/admin/sales/' + d.id),
-          cells: [
-            { initials: initials(d.buyerName), title: d.buyerName, strong: true },
-            { title: d.propertyTitle, wrap: true },
-            { badges: [badge(salesStage(d.stage), 'blue')] },
-            { title: d.agreedPrice ? price(d.agreedPrice) : '—' },
-            { title: relativeLong(d.lastActivityAt), muted: true },
-            { actions: [{ label: 'View Deal →', onClick: () => navigate('/admin/sales/' + d.id) }] },
-          ],
-        })),
-      },
-      {
-        title: 'Closed Deals',
-        columns: ['Buyer', 'Property', 'Type', 'Agreed Price', 'Closed Date', 'Payment Type'],
-        minWidth: '860px',
-        state: listState(dealsQ, closedP.length),
-        empty: emptyOf('No deals closed in this period', 'Try a different date range'),
-        rows: closedP.map((d) => ({
-          key: d.id,
-          onClick: () => navigate('/admin/sales/' + d.id),
-          cells: [
-            { initials: initials(d.buyerName), title: d.buyerName, strong: true },
-            { title: d.propertyTitle, wrap: true },
-            { title: typeLabel(d.propertyType) },
-            { title: price(d.agreedPrice || 0), strong: true },
-            { title: date(d.closedAt), muted: true },
-            { badges: [badge(d.paymentType === 'stage' ? 'Stage Payment' : 'Full Payment', d.paymentType === 'stage' ? 'teal' : 'green')] },
-          ],
-        })),
-      },
-    ];
-    hasData = a.stats.count > 0 || (a.stats.pipelineCount ?? active.length) > 0 || a.monthlyDealActivity.some((m) => m.deals > 0) || compared.length > 0 || deals.length > 0;
-  }
+      ])
+      setSalesDeals(salesResult.data)
+      setAcquisitions(acquisitionResult.data)
+      setSellRequests(sellRequestResult.data)
+      setProperties(propertyResult.data)
+      setUsers(userResult.data)
+      setExportJobs(exportResult.data)
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : 'Unable to load report data.')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
 
-  if (tab === 'acquisition' && acqQ.data) {
-    const a = acqQ.data;
-    const acqs = (acqListQ.data?.items ?? []).filter((x) => typeOk(x.type));
-    const acquired = acqs.filter((x) => x.stage === 'acquired');
-    const active = acqs.filter((x) => !['acquired', 'rejected'].includes(x.stage));
-    const incoming = (sellQ.data?.items ?? []).filter((r) => typeOk(r.type) && ['new', 'under_review'].includes(r.status));
-    const byType = a.acquisitionByType.filter((t) => t.count > 0);
-    const dIn = (stageEnteredAt: string) => Math.max(0, Math.floor((Date.now() - Date.parse(stageEnteredAt)) / D));
-    kpis = [
-      { label: 'Total Acquired', value: String(a.stats.count), sub: 'Owned by Builtglory', color: '#15803d' },
-      { label: 'Total Acquisition Cost', value: price(a.stats.cost), sub: 'Agreed price of acquired properties', color: '#0f172a' },
-      { label: 'Avg Acquisition Price', value: price(a.stats.averageCost), sub: 'Per acquired property', color: '#0f172a' },
-      { label: 'Pipeline Active', value: String(a.stats.pipelineActive), sub: (a.stageCounts.find((s) => s.stage === 'negotiation')?.count ?? 0) + ' in negotiation', color: '#2563eb' },
-      { label: 'Incoming Sell Requests', value: String(a.stats.incomingSellRequests ?? incoming.length), sub: 'New + under review', color: '#c2410c' },
-    ];
-    charts = [<ReportChart key="type" kind="bar" title="By Property Type" categories={byType.map((t) => typeLabel(t.type) || 'Other')} series={[{ name: 'Acquisitions', color: '#8b5cf6', values: byType.map((t) => t.count) }]} format={count} />];
-    tables = [
-      {
-        title: 'Incoming Sell Requests',
-        columns: ['Seller', 'Property', 'Status', 'Asking Price', 'Location'],
-        minWidth: '820px',
-        state: listState(sellQ, incoming.length),
-        empty: emptyOf('No incoming sell requests'),
-        rows: incoming.map((r) => ({
-          key: r.id,
-          onClick: () => navigate('/admin/enquiries/sell/' + r.id),
-          cells: [
-            { initials: initials(r.sellerName), title: r.sellerName, strong: true },
-            { title: r.title, wrap: true },
-            { badges: [badge(statusLabel(r.status), r.status === 'new' ? 'blue' : 'amber')] },
-            { title: price(r.askingPrice) },
-            { title: [r.locality, r.city].filter(Boolean).join(', '), muted: true },
-          ],
-        })),
-      },
-      {
-        title: 'Active Acquisitions',
-        columns: ['Property', 'Seller', 'Stage', 'Asking Price', 'BG Offer', 'Days in Stage'],
-        minWidth: '900px',
-        state: listState(acqListQ, active.length),
-        empty: emptyOf('No active acquisitions'),
-        rows: active.map((x) => {
-          const days = dIn(x.stageEnteredAt);
+  useEffect(() => {
+    void loadReports()
+  }, [loadReports])
+
+  const loadAnalytics = useCallback(async () => {
+    const session = readAdminSession()
+    if (!session?.accessToken) return
+
+    const range = dateRangeParams(dateRange, customFrom, customTo)
+    const params = {
+      ...range,
+      propertyType: propertyType === 'all' ? undefined : propertyType,
+    }
+    try {
+      const [salesResult, acquisitionResult, revenueResult] = await Promise.allSettled([
+        getSalesAnalytics(session.accessToken, params),
+        getAcquisitionAnalytics(session.accessToken, params),
+        getRevenueAnalytics(session.accessToken, params),
+      ])
+
+      if (salesResult.status === 'fulfilled') setSalesAnalytics(salesResult.value)
+      else setSalesAnalytics(null)
+
+      if (acquisitionResult.status === 'fulfilled') setAcquisitionAnalytics(acquisitionResult.value)
+      else setAcquisitionAnalytics(null)
+
+      if (revenueResult.status === 'fulfilled') setRevenueAnalytics(revenueResult.value)
+      else setRevenueAnalytics(null)
+
+      const failures = [salesResult, acquisitionResult, revenueResult].filter(
+        (result): result is PromiseRejectedResult => result.status === 'rejected',
+      )
+      if (failures.length > 0 && failures.length === 3) {
+        showToast(formatAdminApiError(failures[0]!.reason, 'Unable to load backend report aggregates.'))
+      }
+    } catch (error) {
+      setSalesAnalytics(null)
+      setAcquisitionAnalytics(null)
+      setRevenueAnalytics(null)
+      showToast(formatAdminApiError(error, 'Unable to load backend report aggregates.'))
+    }
+  }, [dateRange, customFrom, customTo, propertyType, showToast])
+
+  useEffect(() => {
+    void loadAnalytics()
+  }, [loadAnalytics])
+
+  useEffect(() => {
+    if (!toast) return
+    const t = setTimeout(() => setToast(null), 2500)
+    return () => clearTimeout(t)
+  }, [toast])
+
+  const closedDeals = useMemo(() => {
+    return salesDeals.filter((d) => {
+      if (d.stage !== 'closed') return false
+      if (!matchesPropertyType(d.propertyType, propertyType)) return false
+      return isInDateRange(d.closedAt, dateRange, customFrom, customTo)
+    })
+  }, [salesDeals, propertyType, dateRange, customFrom, customTo])
+
+  const allDealsFiltered = useMemo(() => {
+    return salesDeals.filter((d) => matchesPropertyType(d.propertyType, propertyType))
+  }, [salesDeals, propertyType])
+
+  const dealsInPeriod = useMemo(() => {
+    return allDealsFiltered.filter((deal) =>
+      isInDateRange(deal.lastActivityAt, dateRange, customFrom, customTo),
+    )
+  }, [allDealsFiltered, dateRange, customFrom, customTo])
+
+  const activeDealsInPeriod = useMemo(() => {
+    return dealsInPeriod.filter((deal) => deal.stage !== 'closed' && deal.stage !== 'lost')
+  }, [dealsInPeriod])
+
+  const sellRequestsFiltered = useMemo(() => {
+    return sellRequests.filter((request) => {
+      if (!matchesPropertyType(request.propertyType, propertyType)) return false
+      return isInDateRange(request.submittedAt, dateRange, customFrom, customTo)
+    })
+  }, [sellRequests, propertyType, dateRange, customFrom, customTo])
+
+  const acquisitionsFiltered = useMemo(() => {
+    return acquisitions.filter((a) => {
+      if (!matchesPropertyType(a.propertyType, propertyType)) return false
+      return isInDateRange(a.lastActivityAt, dateRange, customFrom, customTo)
+    })
+  }, [acquisitions, propertyType, dateRange, customFrom, customTo])
+
+  const acquiredList = useMemo(
+    () => acquisitionsFiltered.filter((a) => a.stage === 'acquired'),
+    [acquisitionsFiltered],
+  )
+
+  const pipelineList = useMemo(
+    () =>
+      acquisitionsFiltered.filter(
+        (a) => a.stage !== 'acquired' && a.stage !== 'rejected',
+      ),
+    [acquisitionsFiltered],
+  )
+
+  const pipelineChartData = useMemo(() => {
+    const acquisitionStages = (() => {
+      if (acquisitionAnalytics?.stageCounts.length) {
+        const counts = new Map(
+          acquisitionAnalytics.stageCounts.map((item) => [item.stage, item.count]),
+        )
+        return (Object.keys(STAGE_CHART_COLORS) as AcquisitionStage[])
+          .filter((s) => s !== 'rejected')
+          .map((stage) => ({
+            stage: getStageLabel(stage),
+            count: counts.get(stage) ?? 0,
+            fill: STAGE_CHART_COLORS[stage],
+            key: stage,
+          }))
+      }
+      const counts: Partial<Record<AcquisitionStage, number>> = {}
+      for (const a of acquisitions) {
+        if (!matchesPropertyType(a.propertyType, propertyType)) continue
+        counts[a.stage] = (counts[a.stage] ?? 0) + 1
+      }
+      return (Object.keys(STAGE_CHART_COLORS) as AcquisitionStage[])
+        .filter((s) => s !== 'rejected')
+        .map((stage) => ({
+          stage: getStageLabel(stage),
+          count: counts[stage] ?? 0,
+          fill: STAGE_CHART_COLORS[stage],
+          key: stage,
+        }))
+    })()
+
+    const sellRequestStages = (() => {
+      const source =
+        acquisitionAnalytics?.sellRequestsByStatus ??
+        sellRequestsFiltered.reduce<Map<string, number>>((map, request) => {
+          map.set(request.status, (map.get(request.status) ?? 0) + 1)
+          return map
+        }, new Map())
+      const entries = Array.isArray(source)
+        ? source.map((item) => [item.status, item.count] as const)
+        : Array.from(source.entries())
+      return entries.map(([status, count]) => ({
+        stage: status.replace(/_/g, ' '),
+        count,
+        fill: '#0ea5e9',
+        key: `sell-${status}`,
+      }))
+    })()
+
+    return [...acquisitionStages, ...sellRequestStages]
+  }, [acquisitions, propertyType, acquisitionAnalytics, sellRequestsFiltered])
+
+  const pendingPayments = useMemo(() => {
+    return salesDeals.filter((d) => {
+      if (d.stage === 'closed' || d.stage === 'lost') return false
+      if (!matchesPropertyType(d.propertyType, propertyType)) return false
+      return [
+        'token_payment',
+        'full_payment',
+        'stage_payment',
+        'documentation',
+        'negotiation',
+      ].includes(d.stage)
+    })
+  }, [salesDeals, propertyType])
+
+  const mostComparedProperties = useMemo(() => {
+    if (salesAnalytics?.propertyComparison?.length) {
+      return salesAnalytics.propertyComparison
+    }
+    return [...properties]
+      .filter((property) => !property.isDeleted)
+      .sort((a, b) => b.compareCount - a.compareCount)
+      .slice(0, 5)
+  }, [properties, salesAnalytics])
+
+  const salesStats = useMemo(() => {
+    const pipelineCount =
+      salesAnalytics?.stats.pipelineCount ?? activeDealsInPeriod.length
+    const pipelineValue =
+      salesAnalytics?.stats.pipelineValue ??
+      activeDealsInPeriod.reduce(
+        (sum, deal) => sum + (deal.agreedPrice ?? deal.offeredPrice ?? deal.propertyPrice ?? 0),
+        0,
+      )
+
+    if (salesAnalytics) {
+      return {
+        count: salesAnalytics.stats.count,
+        revenue: salesAnalytics.stats.revenue,
+        avg: salesAnalytics.stats.averageDealValue,
+        conversion: Math.round(salesAnalytics.stats.conversion),
+        pipelineCount,
+        pipelineValue,
+      }
+    }
+    const revenue = closedDeals.reduce((s, d) => s + (d.agreedPrice ?? 0), 0)
+    const count = closedDeals.length
+    const total = allDealsFiltered.length
+    const conversion = total > 0 ? Math.round((count / total) * 100) : 0
+    return {
+      count,
+      revenue,
+      avg: count > 0 ? revenue / count : 0,
+      conversion,
+      pipelineCount,
+      pipelineValue,
+    }
+  }, [closedDeals, allDealsFiltered, salesAnalytics, activeDealsInPeriod])
+
+  const acquisitionStats = useMemo(() => {
+    const incomingSellRequests =
+      acquisitionAnalytics?.stats.incomingSellRequests ?? sellRequestsFiltered.length
+
+    if (acquisitionAnalytics) {
+      return {
+        count: acquisitionAnalytics.stats.count,
+        cost: acquisitionAnalytics.stats.cost,
+        avg: acquisitionAnalytics.stats.averageCost,
+        pipelineActive: acquisitionAnalytics.stats.pipelineActive,
+        incomingSellRequests,
+      }
+    }
+    const acquired = acquiredList
+    const cost = acquired.reduce((s, a) => s + (a.finalPurchasePrice ?? 0), 0)
+    const count = acquired.length
+    const pipelineActive = pipelineList.length
+    return {
+      count,
+      cost,
+      avg: count > 0 ? cost / count : 0,
+      pipelineActive,
+      incomingSellRequests,
+    }
+  }, [acquiredList, pipelineList, acquisitionAnalytics, sellRequestsFiltered.length])
+
+  const revenueStats = useMemo(() => {
+    if (revenueAnalytics) return revenueAnalytics.stats
+    const revenue = closedDeals.reduce((s, d) => s + (d.agreedPrice ?? 0), 0)
+    const cost = acquiredList.reduce((s, a) => s + (a.finalPurchasePrice ?? 0), 0)
+    const profit = revenue - cost
+    const margin = revenue > 0 ? (profit / revenue) * 100 : 0
+    return { revenue, cost, profit, margin }
+  }, [closedDeals, acquiredList, revenueAnalytics])
+
+  const dealsByMonth = useMemo(() => {
+    if (salesAnalytics?.monthlyDealActivity?.length) {
+      return salesAnalytics.monthlyDealActivity.map((item) => ({
+        month: formatMonthLabel(item.month),
+        deals: item.deals,
+      }))
+    }
+    if (salesAnalytics?.monthlyClosedDeals.length) {
+      return salesAnalytics.monthlyClosedDeals.map((item) => ({
+        month: formatMonthLabel(item.month),
+        deals: item.deals,
+      }))
+    }
+    const counts = new Map<string, { sort: string; month: string; deals: number }>()
+    for (const deal of dealsInPeriod) {
+      const month = monthKey(deal.lastActivityAt)
+      if (!month) continue
+      const sort = monthSortKey(deal.lastActivityAt)
+      const current = counts.get(sort) ?? { sort, month, deals: 0 }
+      current.deals += 1
+      counts.set(sort, current)
+    }
+    return Array.from(counts.values())
+      .sort((a, b) => a.sort.localeCompare(b.sort))
+      .map(({ month, deals }) => ({ month, deals }))
+  }, [dealsInPeriod, salesAnalytics])
+
+  const revenueByType = useMemo(
+    () => {
+      const source =
+        salesAnalytics?.revenueByTypeAll?.length
+          ? salesAnalytics.revenueByTypeAll
+          : salesAnalytics?.revenueByType
+      if (source?.length) {
+        const total = source.reduce((sum, item) => sum + item.revenue, 0)
+        return source.map((item) => {
+          const type = normalizePropertyType(item.type)
           return {
-            key: x.id,
-            onClick: () => navigate('/admin/acquisition/' + x.id),
-            cells: [
-              { title: x.title, strong: true, sub: x.referenceId },
-              { title: x.sellerName },
-              { badges: [badge(acqStage(x.stage), x.stage === 'on_hold' ? 'slate' : 'blue')] },
-              { title: price(x.askingPrice) },
-              { title: x.builtgloryOffer ? price(x.builtgloryOffer) : '—', color: x.builtgloryOffer ? '#15803d' : undefined },
-              { title: days + 'd', color: days > 14 ? '#c2410c' : undefined, strong: days > 14 },
-            ],
-          };
-        }),
-      },
-      {
-        title: 'Acquired Properties',
-        columns: ['Property', 'Final Price', 'Acquired Date', 'Listed'],
-        minWidth: '720px',
-        state: listState(acqListQ, acquired.length),
-        empty: emptyOf('No acquired properties'),
-        rows: acquired.map((x) => ({
-          key: x.id,
-          onClick: () => navigate('/admin/acquisition/' + x.id),
-          cells: [
-            { title: x.title, strong: true, sub: [x.location, x.city].filter(Boolean).join(', ') },
-            { title: price(x.finalPurchasePrice || x.agreedPrice || 0), strong: true },
-            { title: date(x.stageEnteredAt), muted: true },
-            { badges: [x.propertyId ? badge('Yes', 'green') : badge('No', 'muted')] },
-          ],
-        })),
-      },
-    ];
-    hasData = a.stats.count > 0 || a.stats.pipelineActive > 0 || byType.length > 0 || acqs.length > 0 || incoming.length > 0;
+            name: getPropertyTypeLabel(item.type),
+            value: percentOf(item.revenue, total),
+            color: PROPERTY_TYPE_CHART_COLORS[type],
+          }
+        })
+      }
+      return buildTypeDonut(
+        dealsInPeriod,
+        (deal) => deal.agreedPrice ?? deal.offeredPrice ?? deal.propertyPrice ?? 0,
+        (deal) => deal.propertyType,
+      )
+    },
+    [dealsInPeriod, salesAnalytics],
+  )
+
+  const acquisitionByType = useMemo(
+    () => {
+      if (acquisitionAnalytics) {
+        const total = acquisitionAnalytics.acquisitionByType.reduce((sum, item) => sum + item.value, 0)
+        return acquisitionAnalytics.acquisitionByType.map((item) => {
+          const type = normalizePropertyType(item.type)
+          return {
+            name: getPropertyTypeLabel(item.type),
+            value: percentOf(item.value, total),
+            color: PROPERTY_TYPE_CHART_COLORS[type],
+          }
+        })
+      }
+      return buildTypeDonut(
+        acquisitionsFiltered,
+        (acquisition) => acquisition.finalPurchasePrice ?? acquisition.agreedPrice ?? acquisition.askingPrice,
+        (acquisition) => acquisition.propertyType,
+      )
+    },
+    [acquisitionsFiltered, acquisitionAnalytics],
+  )
+
+  const revenueVsCost = useMemo(() => {
+    if (revenueAnalytics) {
+      return revenueAnalytics.revenueVsCost.map((item) => ({
+        month: formatMonthLabel(item.month),
+        revenue: Number((item.revenue / 100000).toFixed(2)),
+        cost: Number((item.cost / 100000).toFixed(2)),
+      }))
+    }
+    const buckets = new Map<string, { sort: string; month: string; revenue: number; cost: number }>()
+    for (const deal of closedDeals) {
+      const month = monthKey(deal.closedAt)
+      if (!month) continue
+      const sort = monthSortKey(deal.closedAt)
+      const current = buckets.get(sort) ?? { sort, month, revenue: 0, cost: 0 }
+      current.revenue += (deal.agreedPrice ?? 0) / 100000
+      buckets.set(sort, current)
+    }
+    for (const acquisition of acquiredList) {
+      const month = monthKey(acquisition.lastActivityAt)
+      if (!month) continue
+      const sort = monthSortKey(acquisition.lastActivityAt)
+      const current = buckets.get(sort) ?? { sort, month, revenue: 0, cost: 0 }
+      current.cost += (acquisition.finalPurchasePrice ?? 0) / 100000
+      buckets.set(sort, current)
+    }
+    return Array.from(buckets.values())
+      .sort((a, b) => a.sort.localeCompare(b.sort))
+      .map(({ month, revenue, cost }) => ({
+        month,
+        revenue: Number(revenue.toFixed(2)),
+        cost: Number(cost.toFixed(2)),
+      }))
+  }, [closedDeals, acquiredList, revenueAnalytics])
+
+  const profitTrend = useMemo(
+    () => {
+      if (revenueAnalytics) {
+        return revenueAnalytics.profitTrend.map((item) => ({
+          month: formatMonthLabel(item.month),
+          profit: Number((item.profit / 100000).toFixed(2)),
+        }))
+      }
+      return revenueVsCost.map((row) => ({
+        month: row.month,
+        profit: Number((row.revenue - row.cost).toFixed(2)),
+      }))
+    },
+    [revenueVsCost, revenueAnalytics],
+  )
+
+  const showEmptyData =
+    !loading &&
+    ((tab === 'sales' && dealsInPeriod.length === 0) ||
+      (tab === 'acquisition' &&
+        acquiredList.length === 0 &&
+        pipelineList.length === 0 &&
+        sellRequestsFiltered.length === 0))
+
+  const buildExportRows = (type: string): Array<Record<string, unknown>> => {
+    const inExportRange = (iso: string | null) =>
+      isInDateRange(iso, 'custom', exportFrom, exportTo)
+
+    if (type === 'properties') {
+      return properties
+        .filter((property) => inExportRange(property.createdAt))
+        .map((property) => ({
+          ID: property.referenceId || property.id,
+          Title: property.title,
+          Type: getPropertyTypeLabel(property.type),
+          Price: property.price,
+          Status: property.status,
+          Location: [property.locality, property.city].filter(Boolean).join(', '),
+          'Added Date': property.createdAt,
+        }))
+    }
+
+    if (type === 'users') {
+      return users
+        .filter((user) => inExportRange(user.registeredAt))
+        .map((user) => ({
+          ID: user.referenceId || user.id,
+          Name: user.name,
+          Phone: user.phone,
+          Email: user.email,
+          Type: user.userType,
+          Registered: user.registeredAt,
+        }))
+    }
+
+    if (type === 'sales') {
+      return salesDeals
+        .filter((deal) => inExportRange(deal.closedAt ?? deal.lastActivityAt))
+        .map((deal) => ({
+          'Deal ID': deal.referenceId || deal.id,
+          Buyer: deal.buyerName,
+          Property: deal.propertyTitle,
+          Stage: getSalesStageLabel(deal.stage),
+          Amount: deal.agreedPrice ?? deal.offeredPrice ?? deal.propertyPrice,
+          Date: deal.closedAt ?? deal.lastActivityAt,
+        }))
+    }
+
+    if (type === 'acquisitions') {
+      return acquisitions
+        .filter((acquisition) => inExportRange(acquisition.lastActivityAt))
+        .map((acquisition) => ({
+          ID: acquisition.referenceId || acquisition.id,
+          Property: acquisition.propertyTitle,
+          Seller: acquisition.sellerName,
+          Stage: getStageLabel(acquisition.stage),
+          Price:
+            acquisition.finalPurchasePrice ??
+            acquisition.agreedPrice ??
+            acquisition.builtgloryOffer ??
+            acquisition.askingPrice,
+          Date: acquisition.lastActivityAt,
+        }))
+    }
+
+    return []
   }
 
-  if (tab === 'revenue' && revQ.data) {
-    const a = revQ.data;
-    const months = a.revenueVsCost.map((m) => m.month);
-    const trendMonths = a.profitTrend.length ? a.profitTrend.map((m) => m.month) : months;
-    kpis = [
-      { label: 'Total Revenue', value: price(a.stats.revenue), sub: 'Verified payments received', color: '#0f172a' },
-      { label: 'Gross Profit', value: price(Math.max(0, a.stats.profit)), sub: 'Revenue minus attributed acquisition cost', color: '#15803d' },
-      { label: 'Profit Margin', value: Math.max(0, a.stats.margin).toFixed(1) + '%', sub: 'Gross profit ÷ revenue', color: '#7e22ce' },
-    ];
-    charts = [
-      <ReportChart
-        key="rc"
-        kind="bar"
-        title="Revenue vs Acquisition Cost"
-        categories={months.map(monthLabel)}
-        series={[
-          { name: 'Revenue', color: '#3b82f6', values: a.revenueVsCost.map((m) => m.revenue) },
-          { name: 'Acquisition Cost', color: '#f59e0b', values: a.revenueVsCost.map((m) => m.cost) },
-        ]}
-        format={short}
-      />,
-      <ReportChart key="pt" kind="line" title="Monthly Profit Trend" categories={trendMonths.map(monthLabel)} series={[{ name: 'Profit', color: '#22c55e', values: a.profitTrend.map((m) => Math.max(0, m.profit)) }]} format={short} />,
-    ];
-    tables = [
-      {
-        title: 'Pending Payments',
-        columns: ['Buyer', 'Property', 'Deal Value', 'Paid So Far', 'Balance Due'],
-        minWidth: '820px',
-        state: a.pendingPayments.length ? 'normal' : 'empty',
-        empty: emptyOf('No pending payments'),
-        rows: a.pendingPayments.map((p) => ({
-          key: p.id,
-          onClick: p.id ? () => navigate('/admin/sales/' + p.id) : undefined,
-          cells: [
-            { initials: initials(p.buyer), title: p.buyer, strong: true, sub: salesStage(p.stage) },
-            { title: p.property, wrap: true },
-            { title: price(p.amount), strong: true },
-            { title: price(p.paid), color: '#15803d' },
-            { title: price(p.balance), color: '#c2410c', strong: true },
-          ],
-        })),
-      },
-    ];
-    hasData = a.stats.revenue > 0 || a.stats.cost > 0 || a.revenueVsCost.some((m) => m.revenue || m.cost) || a.pendingPayments.length > 0;
+  const handleExport = async (
+    type: string,
+    format: 'csv' | 'xlsx' | 'pdf' = 'csv',
+    options: { useDateRange?: boolean; fields?: string[] } = {},
+  ) => {
+    const session = readAdminSession()
+    if (!session?.accessToken) {
+      showToast('Admin session expired. Please sign in again.')
+      return
+    }
+
+    setExporting(true)
+    try {
+      const filters: Record<string, unknown> = {
+        reportType: type,
+        format,
+        estimatedRows: buildExportRows(type).length,
+      }
+      if (options.fields?.length) filters.fields = options.fields
+      if (options.useDateRange) {
+        filters.from = exportFrom
+        filters.to = exportTo
+        if (exportEmail) filters.deliveryEmail = exportEmail
+      }
+
+      const queued = await createAdminReportExport(session.accessToken, filters)
+      setExportJobs((prev) => [queued, ...prev.filter((job) => job.referenceId !== queued.referenceId)].slice(0, 20))
+
+      if (queued.status === 'completed') {
+        await downloadAdminReportExportFile(
+          session.accessToken,
+          queued.id ?? queued.referenceId,
+          queued.fileName,
+        )
+        showToast(
+          `Downloaded ${queued.fileName ?? queued.referenceId} (${(queued.rowCount ?? 0).toLocaleString('en-IN')} rows).`,
+        )
+        return
+      }
+
+      showToast(`Export ${queued.referenceId} is ${queued.status}.`)
+    } catch (error) {
+      showToast(formatAdminApiError(error, 'Unable to queue export.'))
+    } finally {
+      setExporting(false)
+    }
   }
 
-  const kpiCols = vw >= 1280 ? 'repeat(' + Math.min(5, Math.max(3, kpis.length || 4)) + ', minmax(0, 1fr))' : vw >= 640 ? 'repeat(2, minmax(0, 1fr))' : 'minmax(0, 1fr)';
-  const chartCols = vw >= 1024 && charts.length > 1 ? 'repeat(2, minmax(0, 1fr))' : 'minmax(0, 1fr)';
-  const periods: Array<[Period, string]> = [['week', 'This Week'], ['month', 'This Month'], ['quarter', 'This Quarter'], ['year', 'This Year'], ['custom', 'Custom']];
+  const handleDownloadExport = async (job: ReportExportRequest) => {
+    const session = readAdminSession()
+    if (!session?.accessToken) {
+      showToast('Admin session expired. Please sign in again.')
+      return
+    }
+
+    try {
+      const latest = await getAdminReportExport(session.accessToken, job.id ?? job.referenceId)
+      setExportJobs((prev) =>
+        prev.map((item) =>
+          (item.id ?? item.referenceId) === (job.id ?? job.referenceId) ? latest : item,
+        ),
+      )
+      if (latest.status !== 'completed') {
+        showToast(`Export ${latest.referenceId} is ${latest.status}.`)
+        return
+      }
+
+      await downloadAdminReportExportFile(
+        session.accessToken,
+        latest.id ?? latest.referenceId,
+        latest.fileName,
+      )
+      showToast(`Downloaded ${latest.fileName ?? latest.referenceId}.`)
+    } catch (error) {
+      showToast(formatAdminApiError(error, 'Unable to download export.'))
+    }
+  }
+
+  const toggleExportField = (field: string) => {
+    setExportFields((prev) => {
+      const next = new Set(prev)
+      if (next.has(field)) next.delete(field)
+      else next.add(field)
+      return next
+    })
+  }
+
+  useEffect(() => {
+    setExportFields(new Set(EXPORT_FIELD_OPTIONS[customExportType] ?? []))
+  }, [customExportType])
+
+  if (loading) {
+    return (
+      <div className="space-y-6 p-6">
+        <h1 className="text-2xl font-bold">Reports</h1>
+        <ReportsSkeleton />
+      </div>
+    )
+  }
+
+  if (loadError) {
+    return (
+      <div className="space-y-6 p-6">
+        <h1 className="text-2xl font-bold">Reports</h1>
+        <Card>
+          <CardContent className="flex flex-col items-center justify-center gap-3 py-12 text-center">
+            <BarChart2 className="size-10 text-muted-foreground" />
+            <div>
+              <p className="font-medium text-foreground">Unable to load reports</p>
+              <p className="mt-1 text-sm text-muted-foreground">{loadError}</p>
+            </div>
+            <Button type="button" onClick={() => void loadReports()}>
+              Retry
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+    )
+  }
 
   return (
-    <div className={styles.page}>
-      <Header title={title} subtitle={subtitle}>
-        <div className={styles.filters}>
-          <div className={styles.seg}>
-            {periods.map(([k, label]) => (
-              <button key={k} type="button" className={styles.segBtn} aria-pressed={period === k} onClick={() => setPeriod(k)} style={{ background: period === k ? '#2563eb' : '#ffffff', color: period === k ? '#ffffff' : '#334155' }}>
-                {label}
+    <div className="space-y-6 p-6">
+      {toast && (
+        <div className="fixed bottom-6 right-6 z-50 rounded-lg bg-foreground px-4 py-2 text-sm text-background shadow-lg">
+          {toast}
+        </div>
+      )}
+
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        <h1 className="text-2xl font-bold text-foreground">Reports</h1>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap gap-1">
+            {DATE_RANGES.map((r) => (
+              <button
+                key={r.key}
+                type="button"
+                className={cn(
+                  'rounded-full px-3 py-1.5 text-sm font-medium transition-colors',
+                  dateRange === r.key
+                    ? 'bg-primary text-primary-foreground'
+                    : 'bg-muted text-muted-foreground hover:bg-muted/80',
+                )}
+                onClick={() => setDateRange(r.key)}
+              >
+                {r.label}
               </button>
             ))}
           </div>
-          {period === 'custom' && (
-            <>
-              <input type="date" className={styles.date} value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From" max={to || undefined} />
-              <input type="date" className={styles.date} value={to} onChange={(e) => setTo(e.target.value)} aria-label="To" min={from || undefined} />
-            </>
-          )}
-          <select className={styles.select} value={typeF} onChange={(e) => setTypeF(e.target.value)} aria-label="Property type">
-            {TYPE_OPTS.map((o) => <option key={o} value={o}>{o}</option>)}
+          <select
+            value={propertyType}
+            onChange={(e) => setPropertyType(e.target.value as PropertyTypeFilter)}
+            className="h-9 rounded-md border border-border bg-input px-2 text-sm"
+            aria-label="Property type filter"
+          >
+            {PROPERTY_TYPE_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
           </select>
         </div>
-      </Header>
-      {typeF === 'Other' && (
-        <p className={styles.note}>KPIs and charts include all property types (the analytics API filters one type at a time); the tables below show “Other” types only.</p>
-      )}
-      {q.isPending && (
-        <>
-          <div className={styles.grid} style={{ gridTemplateColumns: kpiCols }}>
-            {[1, 2, 3, 4].map((s) => <Skeleton key={s} style={{ height: 104, borderRadius: 16 }} />)}
-          </div>
-          <Skeleton style={{ height: 320, borderRadius: 16 }} />
-        </>
-      )}
-      {q.isError && <StateCard kind="error" onRetry={() => void q.refetch()} />}
-      {q.isSuccess && !hasData && <StateCard kind="empty" />}
-      {q.isSuccess && hasData && (
-        <>
-          <KpiGrid kpis={kpis} cols={kpiCols} />
-          {charts.length > 0 && <div className={styles.grid} style={{ gridTemplateColumns: chartCols }}>{charts}</div>}
-          {tables.map((tb) => (
-            <div key={tb.title} className={styles.tableBlock}>
-              <div>
-                <h3 style={{ fontWeight: 600 }}>{tb.title}</h3>
-                {tb.note && <p className={styles.small}>{tb.note}</p>}
-              </div>
-              <DataTable columns={tb.columns} rows={tb.rows} state={tb.state} empty={tb.empty} minWidth={tb.minWidth} errorTitle={'Could not load ' + tb.title.toLowerCase()} />
-            </div>
-          ))}
-        </>
-      )}
-    </div>
-  );
-}
-
-const QUICK: Array<{ label: string; icon: string; path: CountPath; type: ExportReportType }> = [
-  { label: 'All Properties', icon: 'building', path: '/v1/admin/properties', type: 'properties' },
-  { label: 'All Users', icon: 'users', path: '/v1/admin/users', type: 'users' },
-  { label: 'Sales & Deals', icon: 'trending-up', path: '/v1/admin/sales/deals', type: 'sales_deals' },
-  { label: 'Acquisitions', icon: 'building-2', path: '/v1/admin/acquisitions', type: 'acquisitions' },
-];
-const DATA_TYPES: Record<string, ExportReportType> = { Properties: 'properties', Users: 'users', Sales: 'sales', Acquisitions: 'acquisitions' };
-const TYPE_NAME: Record<string, string> = { properties: 'Properties', users: 'Users', sales: 'Sales', sales_deals: 'Sales & Deals', acquisitions: 'Acquisitions' };
-const FIELD_KEYS: Record<string, string> = { ID: 'id', Title: 'title', Price: 'price', Status: 'status', City: 'city', Created: 'createdAt' };
-const FORMATS: Array<[string, ExportFormat]> = [['CSV', 'csv'], ['Excel', 'xlsx'], ['PDF', 'pdf']];
-const fmtName = (f: string) => (f === 'xlsx' || f === 'excel' ? 'Excel' : f.toUpperCase());
-
-const SCHEDULE_TYPES: Array<[string, ScheduleReportType]> = [
-  ['Overview', 'overview'], ['Sales', 'sales'], ['Acquisition', 'acquisition'], ['Revenue', 'revenue'], ['Users', 'users'], ['Properties', 'properties'],
-];
-const FREQUENCIES: Array<[string, ScheduleFrequency]> = [['Daily', 'daily'], ['Weekly', 'weekly'], ['Monthly', 'monthly']];
-
-function ExportView() {
-  const qc = useQueryClient();
-  const { vw } = useViewport();
-  const { admin, can } = useSession();
-  const canSchedules = can('audit.read');
-  const [dataType, setDataType] = useState('Properties');
-  const [format, setFormat] = useState<ExportFormat>('csv');
-  const [email, setEmail] = useState(admin?.email || '');
-  const [fields, setFields] = useState<Record<string, boolean>>({ ID: true, Title: true, Price: true, Status: true, City: true, Created: false });
-  const [busy, setBusy] = useState('');
-  const [schedName, setSchedName] = useState('');
-  const [schedType, setSchedType] = useState<ScheduleReportType>('sales');
-  const [schedFreq, setSchedFreq] = useState<ScheduleFrequency>('weekly');
-  const [schedFormat, setSchedFormat] = useState<ExportFormat>('xlsx');
-  const [schedEmail, setSchedEmail] = useState(admin?.email || '');
-  const counts = useQueries({ queries: QUICK.map((x) => ({ queryKey: ['record-count', x.path], queryFn: ({ signal }: { signal: AbortSignal }) => countRecords(x.path, signal), staleTime: 60_000 })) });
-  const jobsQ = useQuery({
-    queryKey: ['report-exports'],
-    queryFn: ({ signal }) => listReportExports(signal),
-    refetchInterval: (query) => ((query.state.data ?? []).some((j) => ['queued', 'processing'].includes(j.status)) ? 5000 : false),
-  });
-  const schedulesQ = useQuery({
-    queryKey: ['report-schedules'],
-    queryFn: ({ signal }) => listReportSchedules(signal),
-    enabled: canSchedules,
-  });
-
-  const queue = async (reportType: ExportReportType, fmt: ExportFormat, extra: { fields?: string[]; deliveryEmail?: string | null; estimatedRows?: number } = {}) => {
-    const key = reportType + fmt;
-    setBusy(key);
-    try {
-      const job = await createReportExport({ reportType, format: fmt, ...extra });
-      toast('⏳ ' + (TYPE_NAME[reportType] || reportType) + ' export queued' + (job.referenceId ? ' · ' + job.referenceId : ''));
-      void qc.invalidateQueries({ queryKey: ['report-exports'] });
-    } catch (e) {
-      toast('⚠️ ' + formatApiError(e));
-    } finally {
-      setBusy('');
-    }
-  };
-
-  const download = async (j: ReportExport) => {
-    setBusy('dl' + j.id);
-    try {
-      const { blob, fileName } = await downloadReportExport(j.id);
-      saveBlob(blob, j.fileName || fileName);
-      toast('📥 Downloading ' + (j.fileName || fileName));
-    } catch (e) {
-      toast('⚠️ ' + formatApiError(e));
-    } finally {
-      setBusy('');
-    }
-  };
-
-  const submit = () => {
-    const chosen = Object.keys(fields).filter((k) => fields[k]);
-    if (!chosen.length) return toast('Select at least one field');
-    if (email && !/^\S+@\S+\.\S+$/.test(email)) return toast('Enter a valid email');
-    const rt = DATA_TYPES[dataType]!;
-    const idx = QUICK.findIndex((x) => x.type === rt || (rt === 'sales' && x.type === 'sales_deals'));
-    void queue(rt, format, { fields: chosen.map((k) => FIELD_KEYS[k]!), deliveryEmail: email || null, estimatedRows: idx >= 0 ? counts[idx]?.data : undefined });
-  };
-
-  const createSchedule = async () => {
-    if (!schedName.trim()) return toast('Schedule name is required');
-    if (!/^\S+@\S+\.\S+$/.test(schedEmail.trim())) return toast('Enter a valid recipient email');
-    setBusy('schedule');
-    try {
-      const job = await createReportSchedule({
-        name: schedName.trim(),
-        reportType: schedType,
-        format: schedFormat,
-        frequency: schedFreq,
-        recipients: [schedEmail.trim()],
-      });
-      toast('📅 Schedule created' + (job.referenceId ? ' · ' + job.referenceId : ''));
-      setSchedName('');
-      void qc.invalidateQueries({ queryKey: ['report-schedules'] });
-    } catch (e) {
-      toast('⚠️ ' + formatApiError(e));
-    } finally {
-      setBusy('');
-    }
-  };
-
-  const stB = (s: string) => (s === 'completed' ? badge('Ready', 'green') : s === 'queued' ? badge('Queued', 'amber') : s === 'processing' ? badge('Processing', 'amber') : s === 'failed' ? badge('Failed', 'red') : badge('Expired', 'muted'));
-  const jobs = jobsQ.data ?? [];
-  const schedules = schedulesQ.data ?? [];
-  const kpiCols = vw >= 1280 ? 'repeat(4, minmax(0, 1fr))' : vw >= 640 ? 'repeat(2, minmax(0, 1fr))' : 'minmax(0, 1fr)';
-
-  return (
-    <div className={styles.page}>
-      <Header title="Export Data" subtitle="Download reports as CSV, Excel, or PDF from backend-generated export jobs" />
-      <div className={styles.grid} style={{ gridTemplateColumns: kpiCols }}>
-        {QUICK.map((x, i) => {
-          const c = counts[i]!;
-          return (
-            <div key={x.label} className={styles.quick}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span className={styles.quickIcon}><Icon name={x.icon} size={20} /></span>
-                <div>
-                  <p style={{ fontWeight: 600 }}>{x.label}</p>
-                  <p className={styles.small}>{c.isPending ? 'Counting…' : c.isError ? 'Count unavailable' : c.data + ' records'}</p>
-                </div>
-              </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button type="button" className={styles.quickBtn} disabled={!!busy} onClick={() => void queue(x.type, 'csv', { estimatedRows: c.data })}>Export CSV</button>
-                <button type="button" className={styles.quickBtn} disabled={!!busy} onClick={() => void queue(x.type, 'xlsx', { estimatedRows: c.data })}>Export Excel</button>
-              </div>
-            </div>
-          );
-        })}
       </div>
-      <div className={styles.panel}>
-        <p style={{ fontWeight: 600 }}>Custom Export</p>
-        <div className={styles.formGrid} style={{ gridTemplateColumns: vw >= 1024 ? 'repeat(3, minmax(0, 1fr))' : 'minmax(0, 1fr)' }}>
-          <label className={styles.label}>
-            Data type
-            <select className={styles.input} value={dataType} onChange={(e) => setDataType(e.target.value)}>
-              {Object.keys(DATA_TYPES).map((k) => <option key={k} value={k}>{k}</option>)}
-            </select>
-          </label>
-          <div className={styles.label}>
-            Format
-            <div style={{ display: 'flex', gap: 6 }}>
-              {FORMATS.map(([label, v]) => (
-                <button key={v} type="button" className={styles.fmtBtn} aria-pressed={format === v} onClick={() => setFormat(v)} style={{ borderColor: format === v ? '#2563eb' : '#e2e8f0', background: format === v ? '#eff6ff' : '#ffffff', color: format === v ? '#1d4ed8' : '#334155' }}>
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-          <label className={styles.label}>
-            Email
-            <input className={styles.input} type="email" value={email} onChange={(e) => setEmail(e.target.value)} style={{ padding: '0 12px' }} />
-          </label>
+
+      {dateRange === 'custom' && (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-muted-foreground">From</span>
+          <input
+            type="date"
+            value={customFrom}
+            onChange={(e) => setCustomFrom(e.target.value)}
+            className="h-9 rounded-md border border-border bg-input px-2"
+          />
+          <span className="text-muted-foreground">To</span>
+          <input
+            type="date"
+            value={customTo}
+            onChange={(e) => setCustomTo(e.target.value)}
+            className="h-9 rounded-md border border-border bg-input px-2"
+          />
         </div>
-        <p style={{ marginTop: 14, fontSize: 13, fontWeight: 500 }}>Select fields</p>
-        <div style={{ marginTop: 8, display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-          {Object.keys(fields).map((k) => (
-            <label key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
-              <input type="checkbox" checked={!!fields[k]} onChange={() => setFields((s) => ({ ...s, [k]: !s[k] }))} style={{ width: 16, height: 16, accentColor: '#2563eb' }} />
-              {k}
-            </label>
-          ))}
-        </div>
-        <p className={styles.info}>This will be processed in background and emailed to you when ready.</p>
-        <button type="button" className={styles.primary} disabled={!!busy} onClick={submit}>{busy && !busy.startsWith('dl') ? 'Requesting…' : 'Request Export'}</button>
-      </div>
-      {canSchedules && (
-        <div className={styles.panel}>
-          <p style={{ fontWeight: 600 }}>Scheduled Exports</p>
-          <p className={styles.small}>Create recurring report jobs via POST /admin/reports/schedules</p>
-          <div className={styles.formGrid} style={{ gridTemplateColumns: vw >= 1024 ? 'repeat(4, minmax(0, 1fr))' : 'minmax(0, 1fr)', marginTop: 12 }}>
-            <label className={styles.label}>
-              Name
-              <input className={styles.input} value={schedName} onChange={(e) => setSchedName(e.target.value)} placeholder="Weekly sales" style={{ padding: '0 12px' }} />
-            </label>
-            <label className={styles.label}>
-              Report
-              <select className={styles.input} value={schedType} onChange={(e) => setSchedType(e.target.value as ScheduleReportType)}>
-                {SCHEDULE_TYPES.map(([label, value]) => <option key={value} value={value}>{label}</option>)}
-              </select>
-            </label>
-            <label className={styles.label}>
-              Frequency
-              <select className={styles.input} value={schedFreq} onChange={(e) => setSchedFreq(e.target.value as ScheduleFrequency)}>
-                {FREQUENCIES.map(([label, value]) => <option key={value} value={value}>{label}</option>)}
-              </select>
-            </label>
-            <label className={styles.label}>
-              Format
-              <select className={styles.input} value={schedFormat} onChange={(e) => setSchedFormat(e.target.value as ExportFormat)}>
-                {FORMATS.map(([label, value]) => <option key={value} value={value}>{label}</option>)}
-              </select>
-            </label>
-            <label className={styles.label}>
-              Recipient email
-              <input className={styles.input} type="email" value={schedEmail} onChange={(e) => setSchedEmail(e.target.value)} style={{ padding: '0 12px' }} />
-            </label>
-          </div>
-          <button type="button" className={styles.primary} style={{ marginTop: 12 }} disabled={busy === 'schedule'} onClick={() => void createSchedule()}>
-            {busy === 'schedule' ? 'Creating…' : 'Create Schedule'}
-          </button>
-          <div style={{ marginTop: 16 }}>
-            <DataTable
-              columns={['Name', 'Report', 'Frequency', 'Format', 'Next run', 'Recipients', 'Status']}
-              state={schedulesQ.isPending ? 'loading' : schedulesQ.isError ? 'error' : schedules.length ? 'normal' : 'empty'}
-              onRetry={() => void schedulesQ.refetch()}
-              errorTitle="Could not load schedules"
-              empty={{ icon: 'calendar', title: 'No schedules yet', text: 'Create a recurring export above. Active schedules appear here from the backend.' }}
-              minWidth="820px"
-              rows={schedules.map((s) => ({
-                key: s.id || s.referenceId,
-                cells: [
-                  { title: s.name, strong: true, sub: s.referenceId },
-                  { title: statusLabel(s.reportType) },
-                  { title: statusLabel(s.frequency) },
-                  { title: fmtName(s.format) },
-                  { title: dateTime(s.nextRunAt) || '—', muted: true },
-                  { title: s.recipients.join(', ') || '—', muted: true },
-                  { badges: [badge(s.status === 'active' ? 'Active' : statusLabel(s.status), s.status === 'active' ? 'green' : 'muted')] },
-                ],
-              }))}
+      )}
+
+      {tab === 'sales' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <StatCard
+              label="Active Deals"
+              value={String(salesStats.pipelineCount)}
+              icon={Handshake}
+              iconWrapClass="bg-blue-100 text-blue-600"
+            />
+            <StatCard
+              label="Pipeline Value"
+              value={formatPrice(salesStats.pipelineValue)}
+              icon={TrendingUp}
+              iconWrapClass="bg-green-100 text-green-600"
+            />
+            <StatCard
+              label="Deals Closed"
+              value={String(salesStats.count)}
+              icon={BarChart2}
+              iconWrapClass="bg-purple-100 text-purple-600"
+            />
+            <StatCard
+              label="Closed Revenue"
+              value={formatPrice(salesStats.revenue)}
+              icon={Target}
+              iconWrapClass="bg-orange-100 text-orange-600"
             />
           </div>
+
+          <div className="grid gap-6 lg:grid-cols-2">
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base">Deal Activity by Month</CardTitle>
+              </CardHeader>
+              <CardContent>
+                {!chartHasNumericData(dealsByMonth, ['deals']) ? (
+                  <EmptyChartState />
+                ) : (
+                  <div className="h-[300px] w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={dealsByMonth} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                        <XAxis dataKey="month" tick={{ fontSize: 12 }} stroke="#94a3b8" />
+                        <YAxis tick={{ fontSize: 12 }} stroke="#94a3b8" allowDecimals={false} />
+                        <Tooltip contentStyle={CHART_TOOLTIP} />
+                        <Bar dataKey="deals" fill="#3B82F6" radius={[4, 4, 0, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+            <DonutChartCard title="Revenue by Property Type" data={revenueByType} empty={showEmptyData} />
+          </div>
+
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-base">Properties</CardTitle>
+              <p className="text-sm text-muted-foreground">Comparison analytics from app (B-15)</p>
+            </CardHeader>
+            <CardContent className="overflow-x-auto">
+              <h3 className="mb-3 text-sm font-semibold text-foreground">
+                Most Compared Properties
+              </h3>
+              {mostComparedProperties.length === 0 ? (
+                <p className="py-6 text-center text-sm text-muted-foreground">
+                  No comparison data available
+                </p>
+              ) : (
+                <table className="min-w-[720px] w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-border text-left text-xs uppercase text-muted-foreground">
+                      <th className="px-3 py-2">Property</th>
+                      <th className="px-3 py-2">Compare Count</th>
+                      <th className="px-3 py-2">Enquiry Rate</th>
+                      <th className="px-3 py-2">Conversion</th>
+                      <th className="px-3 py-2">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {mostComparedProperties.map((property) => (
+                      <ComparedPropertyRow key={property.id} property={property} />
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-base">Active Deals</CardTitle>
+            </CardHeader>
+            <CardContent className="overflow-x-auto">
+              {activeDealsInPeriod.length === 0 ? (
+                <p className="py-8 text-center text-sm text-muted-foreground">
+                  No active deals in this period
+                </p>
+              ) : (
+                <table className="min-w-[720px] w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-border text-left text-xs uppercase text-muted-foreground">
+                      <th className="px-3 py-2">Buyer</th>
+                      <th className="px-3 py-2">Property</th>
+                      <th className="px-3 py-2">Stage</th>
+                      <th className="px-3 py-2">Agreed Price</th>
+                      <th className="px-3 py-2">Last Activity</th>
+                      <th className="px-3 py-2">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {activeDealsInPeriod.map((deal) => (
+                      <tr key={deal.id} className="border-b border-border hover:bg-muted/30">
+                        <td className="px-3 py-3 font-medium">{deal.buyerName}</td>
+                        <td className="px-3 py-3">{deal.propertyTitle}</td>
+                        <td className="px-3 py-3">
+                          <Badge variant="pending">{getSalesStageLabel(deal.stage)}</Badge>
+                        </td>
+                        <td className="px-3 py-3 font-semibold text-primary">
+                          {deal.agreedPrice
+                            ? formatPrice(deal.agreedPrice)
+                            : deal.offeredPrice
+                              ? formatPrice(deal.offeredPrice)
+                              : '—'}
+                        </td>
+                        <td className="px-3 py-3 text-muted-foreground">
+                          {new Date(deal.lastActivityAt).toLocaleDateString('en-IN', {
+                            day: 'numeric',
+                            month: 'short',
+                            year: 'numeric',
+                          })}
+                        </td>
+                        <td className="px-3 py-3">
+                          <Link
+                            to={`/admin/sales/${deal.id}`}
+                            className="text-primary hover:underline"
+                          >
+                            View Deal →
+                          </Link>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-base">Closed Deals</CardTitle>
+            </CardHeader>
+            <CardContent className="overflow-x-auto">
+              {closedDeals.length === 0 ? (
+                <p className="py-8 text-center text-sm text-muted-foreground">
+                  No closed deals in this period
+                </p>
+              ) : (
+                <table className="min-w-[720px] w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-border text-left text-xs uppercase text-muted-foreground">
+                      <th className="px-3 py-2">Buyer</th>
+                      <th className="px-3 py-2">Property</th>
+                      <th className="px-3 py-2">Type</th>
+                      <th className="px-3 py-2">Agreed Price</th>
+                      <th className="px-3 py-2">Closed Date</th>
+                      <th className="px-3 py-2">Payment Type</th>
+                      <th className="px-3 py-2">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {closedDeals.map((deal) => (
+                      <tr key={deal.id} className="border-b border-border hover:bg-muted/30">
+                        <td className="px-3 py-3 font-medium">{deal.buyerName}</td>
+                        <td className="px-3 py-3">{deal.propertyTitle}</td>
+                        <td className="px-3 py-3">
+                          <Badge variant="default">{formatDealType(deal.propertyType)}</Badge>
+                        </td>
+                        <td className="px-3 py-3 font-semibold text-primary">
+                          {deal.agreedPrice ? formatPrice(deal.agreedPrice) : '—'}
+                        </td>
+                        <td className="px-3 py-3 text-muted-foreground">
+                          {formatClosedDate(deal)}
+                        </td>
+                        <td className="px-3 py-3">{paymentTypeLabel(deal)}</td>
+                        <td className="px-3 py-3">
+                          <Link
+                            to={`/admin/sales/${deal.id}`}
+                            className="text-primary hover:underline"
+                          >
+                            View Deal →
+                          </Link>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </CardContent>
+          </Card>
         </div>
       )}
-      <div className={styles.tableBlock}>
-        <h3 style={{ fontWeight: 600 }}>Recent Exports</h3>
-        <DataTable
-          columns={['Reference', 'Data type', 'Format', 'Requested', 'Status', 'Rows', 'Expires', 'Action']}
-          state={jobsQ.isPending ? 'loading' : jobsQ.isError ? 'error' : jobs.length ? 'normal' : 'empty'}
-          onRetry={() => void jobsQ.refetch()}
-          errorTitle="Could not load export jobs"
-          empty={{ icon: 'download', title: 'No exports yet', text: 'No export jobs have been queued yet. New CSV, Excel, and PDF requests will appear here after the backend accepts them.' }}
-          minWidth="900px"
-          rows={jobs.map((j) => ({
-            key: j.id || j.referenceId,
-            cells: [
-              { title: j.referenceId, strong: true },
-              { title: TYPE_NAME[j.reportType] || statusLabel(j.reportType) },
-              { title: fmtName(j.format) },
-              { title: dateTime(j.requestedAt), muted: true },
-              { badges: [stB(j.status)], sub: j.status === 'failed' ? j.failureReason : null },
-              { title: j.rowCount != null ? String(j.rowCount) : '—' },
-              { title: date(j.expiresAt) || '—', muted: true },
+
+      {tab === 'acquisition' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+            <StatCard
+              label="Total Acquired"
+              value={String(acquisitionStats.count)}
+              icon={Building2}
+              iconWrapClass="bg-blue-100 text-blue-600"
+            />
+            <StatCard
+              label="Total Acquisition Cost"
+              value={formatAcqPrice(acquisitionStats.cost)}
+              icon={Wallet}
+              iconWrapClass="bg-green-100 text-green-600"
+            />
+            <StatCard
+              label="Avg Acquisition Price"
+              value={
+                acquisitionStats.count > 0
+                  ? formatAcqPrice(acquisitionStats.avg)
+                  : '—'
+              }
+              icon={BarChart2}
+              iconWrapClass="bg-purple-100 text-purple-600"
+            />
+            <StatCard
+              label="Pipeline Active"
+              value={String(acquisitionStats.pipelineActive)}
+              icon={TrendingUp}
+              iconWrapClass="bg-orange-100 text-orange-600"
+            />
+            <StatCard
+              label="Incoming Sell Requests"
+              value={String(acquisitionStats.incomingSellRequests)}
+              icon={Building}
+              iconWrapClass="bg-sky-100 text-sky-600"
+            />
+          </div>
+
+          <div className="grid gap-6 lg:grid-cols-2">
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base">Acquisition Pipeline</CardTitle>
+              </CardHeader>
+              <CardContent>
+                {!chartHasNumericData(pipelineChartData, ['count']) ? (
+                  <EmptyChartState />
+                ) : (
+                  <div className="h-[300px] w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart
+                        data={pipelineChartData}
+                        margin={{ top: 8, right: 8, left: -12, bottom: 60 }}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                        <XAxis
+                          dataKey="stage"
+                          tick={{ fontSize: 10 }}
+                          stroke="#94a3b8"
+                          angle={-35}
+                          textAnchor="end"
+                          height={70}
+                        />
+                        <YAxis tick={{ fontSize: 12 }} stroke="#94a3b8" allowDecimals={false} />
+                        <Tooltip contentStyle={CHART_TOOLTIP} />
+                        <Bar dataKey="count" radius={[4, 4, 0, 0]}>
+                          {pipelineChartData.map((entry) => (
+                            <Cell key={entry.key} fill={entry.fill} />
+                          ))}
+                        </Bar>
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+            <DonutChartCard
+              title="By Property Type"
+              data={acquisitionByType}
+              empty={showEmptyData}
+            />
+          </div>
+
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-base">Incoming Sell Requests</CardTitle>
+            </CardHeader>
+            <CardContent className="overflow-x-auto">
+              {sellRequestsFiltered.length === 0 ? (
+                <p className="py-6 text-center text-sm text-muted-foreground">
+                  No incoming sell requests in this period
+                </p>
+              ) : (
+                <table className="min-w-[800px] w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-border text-left text-xs uppercase text-muted-foreground">
+                      <th className="px-3 py-2">Property</th>
+                      <th className="px-3 py-2">Seller</th>
+                      <th className="px-3 py-2">Status</th>
+                      <th className="px-3 py-2">Asking Price</th>
+                      <th className="px-3 py-2">Location</th>
+                      <th className="px-3 py-2">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sellRequestsFiltered.map((request) => (
+                      <tr key={request.id} className="border-b border-border hover:bg-muted/30">
+                        <td className="px-3 py-3 font-medium">
+                          {request.propertyTitle || 'Untitled property'}
+                        </td>
+                        <td className="px-3 py-3">{request.sellerName}</td>
+                        <td className="px-3 py-3">
+                          <Badge variant="pending">{request.status.replace(/_/g, ' ')}</Badge>
+                        </td>
+                        <td className="px-3 py-3">{request.askingPrice || '—'}</td>
+                        <td className="px-3 py-3 text-muted-foreground">
+                          {[request.locality, request.city].filter(Boolean).join(', ') || '—'}
+                        </td>
+                        <td className="px-3 py-3">
+                          <Link
+                            to={`/admin/enquiries/sell/${request.id}`}
+                            className="text-primary hover:underline"
+                          >
+                            View →
+                          </Link>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-base">Active Acquisitions</CardTitle>
+            </CardHeader>
+            <CardContent className="overflow-x-auto">
+              {pipelineList.length === 0 ? (
+                <p className="py-6 text-center text-sm text-muted-foreground">
+                  No active acquisitions in this period
+                </p>
+              ) : (
+                <table className="min-w-[800px] w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-border text-left text-xs uppercase text-muted-foreground">
+                      <th className="px-3 py-2">Property</th>
+                      <th className="px-3 py-2">Seller</th>
+                      <th className="px-3 py-2">Stage</th>
+                      <th className="px-3 py-2">Asking Price</th>
+                      <th className="px-3 py-2">BG Offer</th>
+                      <th className="px-3 py-2">Days in Stage</th>
+                      <th className="px-3 py-2">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pipelineList.map((a) => (
+                      <tr key={a.id} className="border-b border-border hover:bg-muted/30">
+                        <td className="px-3 py-3 font-medium">{a.propertyTitle}</td>
+                        <td className="px-3 py-3">{a.sellerName}</td>
+                        <td className="px-3 py-3">
+                          <Badge variant="pending">{getStageLabel(a.stage)}</Badge>
+                        </td>
+                        <td className="px-3 py-3">{formatAcqPrice(a.askingPrice)}</td>
+                        <td className="px-3 py-3">
+                          {a.builtgloryOffer ? formatAcqPrice(a.builtgloryOffer) : '—'}
+                        </td>
+                        <td className="px-3 py-3">{a.daysInStage}d</td>
+                        <td className="px-3 py-3">
+                          <Link
+                            to={`/admin/acquisition/${a.id}`}
+                            className="text-primary hover:underline"
+                          >
+                            View →
+                          </Link>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-base">Acquired Properties</CardTitle>
+            </CardHeader>
+            <CardContent className="overflow-x-auto">
+              {acquiredList.length === 0 ? (
+                <p className="py-6 text-center text-sm text-muted-foreground">
+                  No acquired properties in this period
+                </p>
+              ) : (
+                <table className="min-w-[640px] w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-border text-left text-xs uppercase text-muted-foreground">
+                      <th className="px-3 py-2">Property</th>
+                      <th className="px-3 py-2">Final Price</th>
+                      <th className="px-3 py-2">Acquired Date</th>
+                      <th className="px-3 py-2">Listed</th>
+                      <th className="px-3 py-2">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {acquiredList.map((a) => (
+                      <tr key={a.id} className="border-b border-border hover:bg-muted/30">
+                        <td className="px-3 py-3 font-medium">{a.propertyTitle}</td>
+                        <td className="px-3 py-3 font-semibold text-primary">
+                          {a.finalPurchasePrice
+                            ? formatAcqPrice(a.finalPurchasePrice)
+                            : '—'}
+                        </td>
+                        <td className="px-3 py-3 text-muted-foreground">
+                          {new Date(a.lastActivityAt).toLocaleDateString('en-IN', {
+                            day: 'numeric',
+                            month: 'short',
+                            year: 'numeric',
+                          })}
+                        </td>
+                        <td className="px-3 py-3">
+                          <Badge variant="responded">Yes</Badge>
+                        </td>
+                        <td className="px-3 py-3">
+                          <Link
+                            to={`/admin/acquisition/${a.id}`}
+                            className="text-primary hover:underline"
+                          >
+                            View →
+                          </Link>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {tab === 'revenue' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <StatCard
+              label="Total Revenue"
+              value={formatPrice(revenueStats.revenue)}
+              icon={TrendingUp}
+              iconWrapClass="bg-green-100 text-green-600"
+            />
+            <StatCard
+              label="Total Acquisition Cost"
+              value={formatAcqPrice(revenueStats.cost)}
+              icon={Wallet}
+              iconWrapClass="bg-red-100 text-red-600"
+            />
+            <StatCard
+              label="Gross Profit"
+              value={formatPrice(revenueStats.profit)}
+              icon={revenueStats.profit >= 0 ? TrendingUp : TrendingDown}
+              iconWrapClass={
+                revenueStats.profit >= 0
+                  ? 'bg-green-100 text-green-600'
+                  : 'bg-red-100 text-red-600'
+              }
+            />
+            <StatCard
+              label="Profit Margin"
+              value={`${revenueStats.margin.toFixed(1)}%`}
+              icon={revenueStats.margin >= 0 ? TrendingUp : TrendingDown}
+              iconWrapClass={
+                revenueStats.margin >= 0
+                  ? 'bg-green-100 text-green-600'
+                  : 'bg-red-100 text-red-600'
+              }
+            />
+          </div>
+
+          <div className="grid gap-6 lg:grid-cols-2">
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base">Revenue vs Acquisition Cost</CardTitle>
+              </CardHeader>
+              <CardContent>
+                {!chartHasNumericData(revenueVsCost, ['revenue', 'cost']) ? (
+                  <EmptyChartState />
+                ) : (
+                <div className="h-[300px] w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={revenueVsCost} margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                      <XAxis dataKey="month" tick={{ fontSize: 12 }} stroke="#94a3b8" />
+                      <YAxis tick={{ fontSize: 12 }} stroke="#94a3b8" unit="L" />
+                      <Tooltip
+                        formatter={(v, name) => [
+                          `₹${v}L`,
+                          name === 'revenue' ? 'Revenue' : 'Cost',
+                        ]}
+                        contentStyle={CHART_TOOLTIP}
+                      />
+                      <Legend />
+                      <Bar dataKey="revenue" fill="#3B82F6" name="Revenue" radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="cost" fill="#EF4444" name="Cost" radius={[4, 4, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+                )}
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base">Monthly Profit Trend</CardTitle>
+              </CardHeader>
+              <CardContent>
+                {!chartHasNumericData(profitTrend, ['profit']) ? (
+                  <EmptyChartState />
+                ) : (
+                <div className="h-[250px] w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart data={profitTrend} margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                      <XAxis dataKey="month" tick={{ fontSize: 12 }} stroke="#94a3b8" />
+                      <YAxis tick={{ fontSize: 12 }} stroke="#94a3b8" unit="L" />
+                      <Tooltip
+                        formatter={(v) => [`₹${v}L`, 'Profit']}
+                        contentStyle={CHART_TOOLTIP}
+                      />
+                      <Line
+                        type="monotone"
+                        dataKey="profit"
+                        stroke="#22c55e"
+                        strokeWidth={2.5}
+                        dot={{ fill: '#22c55e', r: 4 }}
+                      />
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+                )}
+              </CardContent>
+            </Card>
+          </div>
+
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-base">Pending Payments</CardTitle>
+            </CardHeader>
+            <CardContent className="overflow-x-auto">
+              {pendingPayments.length === 0 ? (
+                <p className="py-6 text-center text-sm text-muted-foreground">
+                  No pending payments
+                </p>
+              ) : (
+                <table className="min-w-[800px] w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-border text-left text-xs uppercase text-muted-foreground">
+                      <th className="px-3 py-2">Buyer</th>
+                      <th className="px-3 py-2">Property</th>
+                      <th className="px-3 py-2">Stage</th>
+                      <th className="px-3 py-2">Deal Value</th>
+                      <th className="px-3 py-2">Paid So Far</th>
+                      <th className="px-3 py-2">Balance Due</th>
+                      <th className="px-3 py-2">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pendingPayments.map((d) => {
+                      const value = d.agreedPrice ?? d.offeredPrice ?? d.propertyPrice
+                      const balance = Math.max(0, value - d.totalPaid)
+                      return (
+                        <tr key={d.id} className="border-b border-border hover:bg-muted/30">
+                          <td className="px-3 py-3 font-medium">{d.buyerName}</td>
+                          <td className="px-3 py-3">{d.propertyTitle}</td>
+                          <td className="px-3 py-3">
+                            <Badge variant="pending">{d.stage.replace(/_/g, ' ')}</Badge>
+                          </td>
+                          <td className="px-3 py-3">{formatPrice(value)}</td>
+                          <td className="px-3 py-3">{formatPrice(d.totalPaid)}</td>
+                          <td className="px-3 py-3 font-medium text-orange-700">
+                            {formatPrice(balance)}
+                          </td>
+                          <td className="px-3 py-3">
+                            <Link
+                              to={`/admin/sales/${d.id}`}
+                              className="text-primary hover:underline"
+                            >
+                              View →
+                            </Link>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {tab === 'export' && (
+        <div className="mx-auto max-w-[700px] space-y-8">
+          <div>
+            <h2 className="text-xl font-semibold text-foreground">Export Data</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Download reports as CSV, Excel, or PDF from backend-generated export jobs
+            </p>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            {[
               {
-                actions: [
-                  j.status === 'completed'
-                    ? { label: busy === 'dl' + j.id ? 'Downloading…' : 'Download', icon: 'download', disabled: !!busy, onClick: () => void download(j) }
-                    : { label: j.status === 'queued' || j.status === 'processing' ? 'Processing…' : j.status === 'failed' ? 'Failed' : 'Expired', disabled: true, onClick: () => undefined },
-                ],
+                type: 'properties',
+                icon: Building2,
+                iconClass: 'bg-blue-100 text-blue-600',
+                title: 'All Properties',
+                desc: 'Export all property listings with specs and status',
+                fields:
+                  'ID, Title, Type, Price, Status, Location, Added Date…',
+                count: properties.length,
               },
-            ],
-          }))}
-        />
-      </div>
+              {
+                type: 'users',
+                icon: Users,
+                iconClass: 'bg-green-100 text-green-600',
+                title: 'All Users',
+                desc: 'Export user database with activity',
+                fields: 'ID, Name, Phone, Email, Type, Registered…',
+                count: users.length,
+              },
+              {
+                type: 'sales',
+                icon: TrendingUp,
+                iconClass: 'bg-purple-100 text-purple-600',
+                title: 'Sales & Deals',
+                desc: 'Export all deals with payment details',
+                fields: 'Deal ID, Buyer, Property, Stage, Amount, Date…',
+                count: salesDeals.length,
+              },
+              {
+                type: 'acquisitions',
+                icon: Building,
+                iconClass: 'bg-orange-100 text-orange-600',
+                title: 'Acquisitions',
+                desc: 'Export acquisition pipeline and completed acquisitions',
+                fields: 'ID, Property, Seller, Stage, Price, Date…',
+                count: acquisitions.length,
+              },
+            ].map((card) => (
+              <Card key={card.title}>
+                <CardContent className="space-y-3 p-4">
+                  <div
+                    className={cn(
+                      'flex size-10 items-center justify-center rounded-lg',
+                      card.iconClass,
+                    )}
+                  >
+                    <card.icon className="size-5" />
+                  </div>
+                  <div>
+                    <p className="font-semibold text-foreground">{card.title}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">{card.desc}</p>
+                    <p className="mt-2 text-xs text-muted-foreground">{card.fields}</p>
+                  </div>
+                  <div className="flex gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="flex-1"
+                      disabled={exporting}
+                      onClick={() => handleExport(card.type, 'csv')}
+                    >
+                      Export CSV
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="flex-1"
+                      disabled={exporting}
+                      onClick={() => handleExport(card.type, 'xlsx')}
+                    >
+                      Export Excel
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-base">Custom Export</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <label className="block text-sm">
+                <span className="text-muted-foreground">Data type</span>
+                <select
+                  value={customExportType}
+                  onChange={(e) => setCustomExportType(e.target.value)}
+                  className="mt-1 h-9 w-full rounded-md border border-border bg-input px-2 text-sm"
+                >
+                  <option value="properties">Properties</option>
+                  <option value="users">Users</option>
+                  <option value="sales">Sales</option>
+                  <option value="acquisitions">Acquisitions</option>
+                </select>
+              </label>
+              <div>
+                <p className="text-sm text-muted-foreground">Select fields</p>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  {(EXPORT_FIELD_OPTIONS[customExportType] ?? []).map((field) => (
+                    <label key={field} className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={exportFields.has(field)}
+                        onChange={() => toggleExportField(field)}
+                      />
+                      {field}
+                    </label>
+                  ))}
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-4">
+                <label className="text-sm">
+                  <span className="text-muted-foreground">From</span>
+                  <input
+                    type="date"
+                    value={exportFrom}
+                    onChange={(e) => setExportFrom(e.target.value)}
+                    className="mt-1 block h-9 rounded-md border border-border bg-input px-2"
+                  />
+                </label>
+                <label className="text-sm">
+                  <span className="text-muted-foreground">To</span>
+                  <input
+                    type="date"
+                    value={exportTo}
+                    onChange={(e) => setExportTo(e.target.value)}
+                    className="mt-1 block h-9 rounded-md border border-border bg-input px-2"
+                  />
+                </label>
+              </div>
+              <div>
+                <p className="text-sm text-muted-foreground">Format</p>
+                <div className="mt-2 flex gap-2">
+                  {(['csv', 'xlsx', 'pdf'] as const).map((f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      className={cn(
+                        'rounded-full px-3 py-1 text-xs font-medium uppercase',
+                        exportFormat === f
+                          ? 'bg-primary text-primary-foreground'
+                          : 'bg-muted text-muted-foreground',
+                      )}
+                      onClick={() => setExportFormat(f)}
+                    >
+                      {f === 'xlsx' ? 'excel' : f}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {isLargeExport && (
+                <div className="rounded-lg border border-blue-200 bg-blue-50 p-4">
+                  <p className="text-sm font-medium text-blue-900">
+                    Large Export ({estimatedExportRows.toLocaleString()} rows)
+                  </p>
+                  <p className="mt-1 text-xs text-blue-800">
+                    This will be processed in background and emailed to you when ready.
+                  </p>
+                  <label className="mt-3 block text-sm">
+                    <span className="text-muted-foreground">Email</span>
+                    <input
+                      type="email"
+                      value={exportEmail}
+                      onChange={(e) => setExportEmail(e.target.value)}
+                      className="mt-1 h-9 w-full rounded-md border border-border bg-input px-3 text-sm"
+                    />
+                  </label>
+                </div>
+              )}
+              <Button
+                type="button"
+                className="w-full"
+                disabled={exporting}
+                onClick={() => handleExport(customExportType, exportFormat, {
+                  useDateRange: true,
+                  fields: Array.from(exportFields),
+                })}
+              >
+                {exporting
+                  ? 'Queueing Export...'
+                  : isLargeExport
+                    ? 'Queue Server Export'
+                    : 'Generate Export'}
+              </Button>
+            </CardContent>
+          </Card>
+
+          <div>
+            <h3 className="mb-3 text-base font-semibold text-foreground">Recent Exports</h3>
+            {exportJobs.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-border px-4 py-6 text-sm text-muted-foreground">
+                No export jobs have been queued yet. New CSV, Excel, and PDF requests will appear
+                here after the backend accepts them.
+              </div>
+            ) : (
+              <div className="overflow-hidden rounded-lg border border-border">
+                <table className="w-full text-sm">
+                  <thead className="bg-muted/50 text-left text-xs uppercase text-muted-foreground">
+                    <tr>
+                      <th className="px-4 py-3">Reference</th>
+                      <th className="px-4 py-3">Format</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3">Requested</th>
+                      <th className="px-4 py-3">Rows</th>
+                      <th className="px-4 py-3">Expires</th>
+                      <th className="px-4 py-3">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {exportJobs.map((job) => (
+                      <tr key={job.id ?? job.referenceId} className="border-t border-border">
+                        <td className="px-4 py-3 font-medium">{job.referenceId}</td>
+                        <td className="px-4 py-3 uppercase text-muted-foreground">{job.format}</td>
+                        <td className="px-4 py-3">
+                          <Badge
+                            variant={
+                              job.status === 'completed'
+                                ? 'responded'
+                                : job.status === 'failed'
+                                  ? 'red'
+                                  : 'pending'
+                            }
+                          >
+                            {job.status}
+                          </Badge>
+                        </td>
+                        <td className="px-4 py-3 text-muted-foreground">
+                          {new Date(job.requestedAt).toLocaleString('en-IN')}
+                        </td>
+                        <td className="px-4 py-3 text-muted-foreground">
+                          {(job.rowCount ?? 0).toLocaleString('en-IN')}
+                        </td>
+                        <td className="px-4 py-3 text-muted-foreground">
+                          {new Date(job.expiresAt).toLocaleString('en-IN')}
+                        </td>
+                        <td className="px-4 py-3">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => handleDownloadExport(job)}
+                          >
+                            {job.status === 'completed' ? 'Download' : 'Refresh'}
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
-  );
+  )
 }

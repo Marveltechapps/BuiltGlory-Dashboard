@@ -52,12 +52,16 @@ export default defineConfig({
   expect: { timeout: 20_000 },
   reporter: [['list'], ['html', { open: 'never', outputFolder: 'playwright-report' }]],
   use: {
+    ...devices['Desktop Chrome'],
+    // Prefer installed Google Chrome (matches BG-Webapp e2e) so sandbox chromium download is not required.
+    channel: 'chrome',
     baseURL: APP,
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
-    video: 'retain-on-failure',
+    // Video needs Playwright ffmpeg; keep off so UI e2e can run without an extra binary install.
+    video: 'off',
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  projects: [{ name: 'chromium' }],
   webServer: startServers
     ? [
         {

@@ -14,7 +14,7 @@ import type {
 } from '../../types/organic';
 
 /* /api/v1/admin/organic/* and /api/v1/admin/monitoring/* — Organic page, Built Glory Bytes, lead tags and home monitoring.
-   Returns an error (shown as an empty state) until BG-Service serves these endpoints. */
+   Served by BG-Service. Callers may soft-catch to empty UI when the network is down. */
 
 const get = <T,>(path: string, query?: RequestOptions['query']) => apiRequest<T>(path, { query })
 const patch = <T,>(path: string, body: Record<string, unknown>) => apiRequest<T>(path, { method: 'PATCH', body })

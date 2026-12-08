@@ -25,9 +25,11 @@ test.describe('Failure / empty / network states', () => {
     // Use the list filter, not the global header search.
     const search = page.getByPlaceholder(/search title, locality, city/i);
     await expect(search).toBeVisible();
-    await search.fill('___no_such_property_e2e___');
-    await expect(page.getByText(/no properties match your filters/i)).toBeVisible({ timeout: 10_000 });
-    // Ensure the data table is in empty state (no property rows rendered).
+    const term = '___no_such_property_e2e___';
+    await search.fill(term);
+    await expect(page.getByText(`No results for '${term}'`)).toBeVisible({ timeout: 10_000 });
+    // No property cards (grid view) or rows (list view) are rendered.
+    await expect(page.getByRole('button', { name: 'View →' })).toHaveCount(0);
     await expect(page.locator('table tbody tr')).toHaveCount(0);
   });
 });

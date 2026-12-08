@@ -27,11 +27,19 @@ export async function api(path: string, init: RequestInit & { token?: string } =
 }
 
 export async function adminLogin(email = ADMIN_EMAIL, password = ADMIN_PASSWORD): Promise<LoginResult> {
-  const { body, status } = await api('/api/v1/auth/admin/login', {
-    method: 'POST',
-    body: JSON.stringify({ email, password }),
-  });
-  if (status !== 200) {
+  let body: any = {};
+  let status = 0;
+  // Isolated E2E API still rate-limits auth; retry briefly so long suites do not flake on 429.
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    ({ body, status } = await api('/api/v1/auth/admin/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    }));
+    if (status === 200) break;
+    if (status === 429 && attempt < 4) {
+      await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+      continue;
+    }
     throw new Error(`Admin login failed (${status}): ${JSON.stringify(body)}`);
   }
   const data = body.data || body;

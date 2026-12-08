@@ -15,15 +15,15 @@
 .outline:not(:disabled):hover { background: #f1f5f9; }
 .ghost { background: transparent; color: #334155; }
 .ghost:not(:disabled):hover { background: #f1f5f9; }
-.green { background: #f0fdf4; border-color: #bbf7d0; color: #15803d; }
+.green { background: #f0fdf4; border-color: #bbf7d0; color: #008236; }
 .green:not(:disabled):hover { filter: brightness(0.96); }
-.red { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
+.red { background: #fef2f2; border-color: #fecaca; color: #c10007; }
 .red:not(:disabled):hover { filter: brightness(0.96); }
-.amber { background: #fffbeb; border-color: #fde68a; color: #92400e; }
+.amber { background: #fffbeb; border-color: #fde68a; color: #973c00; }
 .amber:not(:disabled):hover { filter: brightness(0.96); }
 .destructive { background: #dc2626; border-color: #dc2626; color: #ffffff; }
 .destructive:not(:disabled):hover { filter: brightness(0.95); }
-.solidGreen { background: #16a34a; border-color: #16a34a; color: #ffffff; }
+.solidGreen { background: #00a63e; border-color: #00a63e; color: #ffffff; }
 .solidGreen:not(:disabled):hover { filter: brightness(0.95); }
 .link { background: transparent; color: #2563eb; padding-left: 0; padding-right: 0; height: auto; }
 .link:not(:disabled):hover { text-decoration: underline; }

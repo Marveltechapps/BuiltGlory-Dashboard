@@ -9,7 +9,7 @@ import { useSession } from '../../hooks/useSession';
 import { initials } from '../../lib/format';
 import styles from './AdminLayout.module.css';
 
-const BADGE: Record<string, [string, string]> = { red: ['#fee2e2', '#b91c1c'], blue: ['#dbeafe', '#1d4ed8'], orange: ['#ffedd5', '#c2410c'] };
+const BADGE: Record<string, [string, string]> = { red: ['#fee2e2', '#c10007'], blue: ['#dbeafe', '#1447e6'], orange: ['#ffedd5', '#ca3500'] };
 
 interface SidebarProps {
   mode: 'expanded' | 'collapsed' | 'hidden';
@@ -148,7 +148,7 @@ export function Sidebar({ mode, mobileOpen, onToggle, badges, onLogout }: Sideba
                 </button>
               )}
               <hr className={styles.popHr} />
-              <button type="button" role="menuitem" className={styles.popItem} style={{ color: '#ef4444' }} onClick={() => { setProfileOpen(false); onLogout(); }}>
+              <button type="button" role="menuitem" className={styles.popItem} style={{ color: '#fb2c36' }} onClick={() => { setProfileOpen(false); onLogout(); }}>
                 <Icon name="log-out" size={16} />Logout
               </button>
             </div>

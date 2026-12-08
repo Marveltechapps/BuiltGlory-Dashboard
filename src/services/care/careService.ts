@@ -17,7 +17,7 @@ import type {
 } from '../../types/care';
 
 /* /api/v1/admin/care/* — NRI maintenance, Senior care, sell journey, home content, saved searches and SLA alerts.
-   Returns an error (shown as an empty state) until BG-Service serves these endpoints. */
+   Served by BG-Service. Callers may soft-catch to empty UI when the network is down. */
 
 const get = <T,>(path: string, query?: RequestOptions['query']) => apiRequest<T>(path, { query })
 const patch = <T,>(path: string, body: Record<string, unknown>) => apiRequest<T>(path, { method: 'PATCH', body })

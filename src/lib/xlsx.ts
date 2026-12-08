@@ -169,10 +169,12 @@ const colName = (i: number) => {
   return s;
 };
 
-/** Builds an .xlsx Blob; each sheet is [headers, ...rows] of plain values (inline strings / numbers). */
-export function writeWorkbook(sheets: Array<{ name: string; rows: Array<Array<string | number | boolean | null | undefined>> }>): Blob {
-  const sheetXml = (rows: Array<Array<string | number | boolean | null | undefined>>) =>
-    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' +
+/** Builds an .xlsx Blob; each sheet is [headers, ...rows] of plain values (inline strings / numbers), with optional column widths in characters. */
+export function writeWorkbook(sheets: Array<{ name: string; rows: Array<Array<string | number | boolean | null | undefined>>; cols?: number[] }>): Blob {
+  const colsXml = (cols?: number[]) =>
+    cols?.length ? '<cols>' + cols.map((w, i) => '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>').join('') + '</cols>' : '';
+  const sheetXml = (rows: Array<Array<string | number | boolean | null | undefined>>, cols?: number[]) =>
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' + colsXml(cols) + '<sheetData>' +
     rows
       .map((r, ri) => '<row r="' + (ri + 1) + '">' + r.map((v, ci) => {
         const ref = colName(ci) + (ri + 1);
@@ -188,7 +190,7 @@ export function writeWorkbook(sheets: Array<{ name: string; rows: Array<Array<st
     ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
     ['xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>' + safe.map((s, i) => '<sheet name="' + s.name + '" sheetId="' + (i + 1) + '" r:id="rId' + (i + 1) + '"/>').join('') + '</sheets></workbook>'],
     ['xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + safe.map((_, i) => '<Relationship Id="rId' + (i + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet' + (i + 1) + '.xml"/>').join('') + '</Relationships>'],
-    ...safe.map((s, i) => ['xl/worksheets/sheet' + (i + 1) + '.xml', sheetXml(s.rows)] as [string, string]),
+    ...safe.map((s, i) => ['xl/worksheets/sheet' + (i + 1) + '.xml', sheetXml(s.rows, s.cols)] as [string, string]),
   ];
   return zip(entries);
 }
