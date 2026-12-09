@@ -80,12 +80,13 @@ export const AMENITIES = ['Swimming Pool', 'Gym', 'Clubhouse', 'Power Backup', '
 export const SHEETS = ['Plot', 'Apartment', 'Residential', 'Commercial', 'Organic Home', '3D Printing Home', 'Fractional Ownership', 'CEO Mansion', 'Holiday Home', 'Land & Landbank', 'Farm House', 'NRI Services', 'Interior'];
 export const SHEET_TYPE: Record<string, string> = {
   Plot: 'plot', Apartment: 'apartment', Residential: 'residential', Commercial: 'commercial', 'Organic Home': 'organic_home', '3D Printing Home': '3d_printing',
-  'Fractional Ownership': 'fractional', 'CEO Mansion': 'ceo_mansion', 'Holiday Home': 'holiday_home', 'Land & Landbank': 'land', 'Farm House': 'farmhouse',
-  'NRI Services': 'nri', Interior: 'interior',
+  'Fractional Ownership': 'fractional', 'CEO Mansion': 'ceo_mansion', 'Luxury Mansion': 'ceo_mansion', 'Holiday Home': 'holiday_home',
+  'Land & Landbank': 'land', 'Land Asset': 'land', 'Farm House': 'farmhouse', 'NRI Services': 'nri', Interior: 'interior',
+  Villa: 'villa', 'Senior Citizen Home': 'residential',
 };
 
-/** Required columns for a master-sheet row (same rules the template grid validates before saving). */
-export const BULK_REQUIRED = ['title', 'type', 'city', 'locality', 'pincode', 'price'];
+/** Always-required Master Sheet fields. City/locality/pincode/price are required only when those columns exist in the sheet. */
+export const BULK_REQUIRED = ['title', 'type'];
 
 /** Area shown in tables/cards: built-up, carpet or plot area from specs. */
 export function areaOf(p: Property): number | null {

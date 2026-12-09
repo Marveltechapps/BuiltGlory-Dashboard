@@ -33,6 +33,7 @@ const ToolsPage = lazy(() => import('../../modules/tools/pages/ToolsPage').then(
 const PushNotificationsPage = lazy(() => import('../../modules/tools/pages/PushNotificationsPage').then((m) => ({ default: m.PushNotificationsPage })));
 const AdminPage = lazy(() => import('../../modules/admin/pages/AdminPage').then((m) => ({ default: m.AdminPage })));
 const SupportTicketDetailPage = lazy(() => import('../../modules/admin/pages/SupportTicketDetailPage').then((m) => ({ default: m.SupportTicketDetailPage })));
+const LiveChatPage = lazy(() => import('../../modules/liveChat/pages/LiveChatPage').then((m) => ({ default: m.LiveChatPage })));
 
 const CategoriesPage = lazy(() => import('../../modules/care/pages/CareSettingsPages').then((m) => ({ default: m.CategoriesPage })));
 const PhotoReviewPage = lazy(() => import('../../modules/care/pages/CareSettingsPages').then((m) => ({ default: m.PhotoReviewPage })));
@@ -103,6 +104,7 @@ export const router = createBrowserRouter([
           ...SETTINGS_TABS.map((t) => ({ path: 'settings/' + t, element: <AdminPage key="settings" /> })),
           { path: 'settings/support/:id', element: <SupportTicketDetailPage /> },
           { path: 'settings/sla', element: <SlaEscalationPage /> },
+          { path: 'live-chat', element: <LiveChatPage /> },
           { path: 'nri', element: <Navigate to="/admin/nri/contracts" replace /> },
           { path: 'nri/contracts', element: <NriContractsPage /> },
           { path: 'nri/contracts/:id', element: <NriContractDetailPage /> },

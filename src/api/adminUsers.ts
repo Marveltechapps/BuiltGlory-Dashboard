@@ -31,8 +31,10 @@ export interface FemaCompliance {
 
 export interface KycDocument {
   id: string
+  /** Reference to the `documents` collection file (used for read-url). */
+  documentId: string
   name: string
-  type: 'aadhar' | 'pan' | 'passport' | 'property_doc' | 'bank_statement' | 'photo' | string
+  type: 'aadhaar' | 'aadhar' | 'pan' | 'passport' | 'property_doc' | 'bank_statement' | 'photo' | string
   status: KycDocumentStatus
   uploadedAt: string | null
   verifiedAt: string | null
@@ -158,10 +160,13 @@ function entityName(value: unknown): string | null {
 }
 
 function mapKycDocument(raw: RawEntity): KycDocument {
+  const subdocId = idOf(raw)
+  const fileId = idOf(raw.documentId) || subdocId
   return {
-    id: idOf(raw),
-    name: stringOf(raw.name, stringOf(raw.type, 'KYC Document')),
-    type: stringOf(raw.type, 'document'),
+    id: subdocId || fileId,
+    documentId: fileId,
+    name: stringOf(raw.name, stringOf(raw.type ?? raw.documentType, 'KYC Document')),
+    type: stringOf(raw.type ?? raw.documentType, 'document'),
     status: mapDocumentStatus(raw.status),
     uploadedAt: nullableIsoOf(raw.uploadedAt),
     verifiedAt: nullableIsoOf(raw.verifiedAt),
@@ -344,6 +349,19 @@ export async function updateAdminUserKyc(
     body,
   })
   return mapAdminUser(data ?? {})
+}
+
+/** GET /documents/:documentId/read-url — private KYC file preview (requires users.kyc.review). */
+export async function getAdminDocumentReadUrl(accessToken: string, documentId: string) {
+  const data = await adminApiRequest<{ documentId?: string; readUrl?: string; expiresInSeconds?: number }>(
+    `/documents/${documentId}/read-url`,
+    { accessToken },
+  )
+  return {
+    documentId: stringOf(data?.documentId, documentId),
+    readUrl: stringOf(data?.readUrl),
+    expiresInSeconds: numberOf(data?.expiresInSeconds, 900),
+  }
 }
 
 export async function updateAdminUserFema(

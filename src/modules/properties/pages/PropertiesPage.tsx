@@ -60,6 +60,16 @@ import {
 import { cn } from '@/lib/utils'
 import { saveBlob } from '@/lib/apiClient'
 import { readWorkbook, writeWorkbook } from '@/lib/xlsx'
+import {
+  bulkCellText,
+  normalizeBulkRow,
+  normalizeBulkUploadType,
+  parseBulkPrice,
+  validateNormalizedBulkRow,
+  isFilledBulkRow,
+  presentBulkHeaderKeys,
+} from '@/lib/bulkUploadNormalize'
+import { chatSocket } from '@/lib/realtime'
 import { PropertyCareChips } from '@/components/care/CareProfilePanels'
 
 type ViewMode = 'grid' | 'list'
@@ -1594,6 +1604,7 @@ function AddPropertyForm({
   const [editingRecordId, setEditingRecordId] = useState<string | null>(null)
   const [loadingEdit, setLoadingEdit] = useState(false)
   const [selectedType, setSelectedType] = useState<PropertyType | null>(null)
+  const [formModalOpen, setFormModalOpen] = useState(false)
   const [propertyId, setPropertyId] = useState(generatePropertyId)
   const [title, setTitle] = useState('')
   const [price, setPrice] = useState('')
@@ -1998,6 +2009,7 @@ function AddPropertyForm({
         return
       }
       const created = await createAdminProperty(session.accessToken, payload)
+      setFormModalOpen(false)
       onCreated(created)
       onSuccess(asDraft ? 'Property saved as draft' : 'Property saved')
       navigate('/admin/properties/all')
@@ -2005,6 +2017,18 @@ function AddPropertyForm({
       onSuccess(error instanceof Error ? error.message : 'Failed to save property')
     }
   }
+
+  const isEditMode = Boolean(editPropertyId || editingRecordId)
+  const showFormModal = !isEditMode && formModalOpen && selectedType != null
+
+  useEffect(() => {
+    if (!showFormModal) return
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = previousOverflow
+    }
+  }, [showFormModal])
 
   const showMaintenancePricing =
     selectedType === 'apartment' || selectedType === 'residential' || selectedType === 'plot'
@@ -2032,7 +2056,10 @@ function AddPropertyForm({
             <button
               key={type}
               type="button"
-              onClick={() => resetTypeFields(type)}
+              onClick={() => {
+                resetTypeFields(type)
+                setFormModalOpen(true)
+              }}
               className={cn(
                 'flex flex-col items-center gap-2 rounded-xl border p-4 text-sm transition-colors',
                 selectedType === type
@@ -2047,12 +2074,43 @@ function AddPropertyForm({
         </div>
       </div>
 
-      {selectedType && (
-        <div className="space-y-3">
-          <div className="flex items-center gap-2 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-sm">
-            <span className="text-muted-foreground">Selected type:</span>
-            <Badge variant="default">{getPropertyTypeLabel(selectedType)}</Badge>
-          </div>
+      {selectedType && (isEditMode || formModalOpen) && (
+        <div
+          className={cn(
+            !isEditMode && 'fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4',
+          )}
+        >
+        <div
+          role={isEditMode ? undefined : 'dialog'}
+          aria-modal={isEditMode ? undefined : true}
+          className={cn(
+            isEditMode
+              ? 'space-y-3'
+              : 'flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-border bg-card shadow-lg',
+          )}
+        >
+          {isEditMode ? (
+            <div className="flex items-center gap-2 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-sm">
+              <span className="text-muted-foreground">Selected type:</span>
+              <Badge variant="default">{getPropertyTypeLabel(selectedType)}</Badge>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-6">
+              <div className="flex items-center gap-2">
+                <h3 className="text-lg font-semibold text-foreground">Add Property</h3>
+                <Badge variant="default">{getPropertyTypeLabel(selectedType)}</Badge>
+              </div>
+              <button
+                type="button"
+                aria-label="Close"
+                className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                onClick={() => setFormModalOpen(false)}
+              >
+                <X className="size-5" />
+              </button>
+            </div>
+          )}
+          <div className={cn('space-y-3', !isEditMode && 'flex-1 overflow-y-auto bg-muted/20 p-4 sm:p-6')}>
           <FormAccordion
             title="Section 1: Basic Info"
             completion={`${basicCompletion.filled}/${basicCompletion.total} filled`}
@@ -2428,8 +2486,19 @@ function AddPropertyForm({
           {plotAreaRequired && (
             <p className="text-sm text-destructive">Plot area (sqft) is required for plots.</p>
           )}
+          </div>
 
-          <div className="flex gap-2 pt-2">
+          <div
+            className={cn(
+              'flex gap-2',
+              isEditMode ? 'pt-2' : 'border-t border-border bg-card px-4 py-3 sm:px-6',
+            )}
+          >
+            {!isEditMode && (
+              <Button type="button" variant="outline" onClick={() => setFormModalOpen(false)}>
+                Cancel
+              </Button>
+            )}
             <Button
               type="button"
               className="flex-1"
@@ -2448,6 +2517,7 @@ function AddPropertyForm({
               Save as Draft
             </Button>
           </div>
+        </div>
         </div>
       )}
         </>
@@ -2485,24 +2555,12 @@ const SHEET_TYPE: Record<string, PropertyType> = {
   'CEO Mansion': 'ceo_mansion',
   'Holiday Home': 'holiday_home',
   'Land & Landbank': 'land',
+  'Land Asset': 'land',
   'Farm House': 'farmhouse',
   'NRI Services': 'nri',
   Interior: 'interior',
-}
-
-const BULK_UPLOAD_REQUIRED_FIELDS = ['title', 'type', 'city', 'locality', 'pincode', 'price']
-const BULK_UPLOAD_PROPERTY_TYPES = new Set<PropertyType>(Object.values(SHEET_TYPE))
-const BULK_UPLOAD_TYPE_ALIASES: Record<string, PropertyType> = {
-  flat: 'apartment',
-  apartments: 'apartment',
-  villa: 'villa',
-  villas: 'villa',
-  plot: 'plot',
-  plots: 'plot',
-  land: 'land',
-  commercial: 'commercial',
-  residential: 'residential',
-  interior: 'interior',
+  Villa: 'villa',
+  'Senior Citizen Home': 'residential',
 }
 
 const PLOT_SPEC_SIGNAL_KEYS = [
@@ -2616,84 +2674,6 @@ const TEMPLATE_GRID_COLUMNS = [
 
 const EDITABLE_TEMPLATE_COLUMNS = new Set(BULK_UPLOAD_TEMPLATE_HEADERS.filter((key) => key !== 'source'))
 
-function buildBulkTemplateSampleRows(): PropertyTemplateRow[] {
-  return [...SHEETS.map((label, index) => {
-    const type = SHEET_TYPE[label]!
-    const amenities = (MASTER_SHEET_AMENITIES[type] ?? AMENITIES_BY_TYPE[type] ?? []).slice(0, 3)
-    return {
-      referenceId: `PROP-TEMPLATE-${String(index + 1).padStart(2, '0')}`,
-      title: `${label} Sample Property`,
-      type,
-      city: 'Bengaluru',
-      locality: 'Central',
-      pincode: '560001',
-      price: 1000000 + index * 100000,
-      description: 'Replace this sample row with real property details',
-      status: 'available',
-      address: '123 Sample Street',
-      line2: '',
-      state: 'Karnataka',
-      landmark: '',
-      latitude: '',
-      longitude: '',
-      isNegotiable: 'false',
-      bhk: type === 'apartment' || type === 'residential' ? '3' : '',
-      builtUpArea: type === 'plot' || type === 'land' ? '' : '1200',
-      carpetArea: '',
-      plotArea: type === 'plot' || type === 'land' ? '2400' : '',
-      facing: 'East',
-      furnishing: '',
-      possession: 'Ready to move',
-      transactionType: 'Sale',
-      amenities: amenities.join(', '),
-      highlights: 'Verified, Prime location',
-      category: label,
-      listingStatus: 'for_sale',
-      verified: 'true',
-      seniorFriendly: 'false',
-      accessNote: '',
-      listedBy: '',
-      coverPhotoFile: `${type}-${index + 1}-cover.jpg`,
-      exteriorPhotoFiles: `${type}-${index + 1}-ext-1.jpg; ${type}-${index + 1}-ext-2.jpg`,
-      interiorPhotoFiles: `${type}-${index + 1}-int-1.jpg; ${type}-${index + 1}-int-2.jpg`,
-    }
-  }),
-  {
-    referenceId: 'PROP-TEMPLATE-14',
-    title: 'Senior-friendly Sample Property',
-    type: 'apartment',
-    city: 'Chennai',
-    locality: 'Adyar',
-    pincode: '600020',
-    // prices above ₹3 Cr are accepted (Buy filter now goes to ₹10 Cr+)
-    price: 45000000,
-    description: 'Replace this sample row with real property details',
-    status: 'available',
-    address: '12 Sample Road',
-    line2: '',
-    state: 'Tamil Nadu',
-    landmark: '',
-    latitude: '',
-    longitude: '',
-    isNegotiable: 'false',
-    bhk: '3',
-    builtUpArea: '1650',
-    facing: 'East',
-    possession: 'Ready to move',
-    transactionType: 'Sale',
-    amenities: 'Lift, Power Backup, Security',
-    highlights: 'Senior-friendly, Hospital nearby',
-    category: 'Apartment',
-    listingStatus: 'for_sale',
-    verified: 'true',
-    seniorFriendly: 'true',
-    accessNote: 'Lift · hospital 1.2 km',
-    listedBy: 'Sample Builders Pvt Ltd (admin only)',
-    coverPhotoFile: 'adyar-senior-cover.jpg',
-    exteriorPhotoFiles: 'adyar-senior-ext-1.jpg; adyar-senior-ext-2.jpg',
-    interiorPhotoFiles: 'adyar-senior-living.jpg; adyar-senior-bedroom.jpg',
-  }]
-}
 
 function downloadWorkbook(
   filename: string,
@@ -2712,10 +2692,11 @@ function downloadWorkbook(
 }
 
 function downloadBulkUploadTemplate() {
+  // Headers only — fill with real master-sheet rows (no sample properties).
   downloadWorkbook(
     'builtglory-property-bulk-upload-template.xlsx',
     BULK_UPLOAD_TEMPLATE_HEADERS,
-    buildBulkTemplateSampleRows(),
+    [],
   )
 }
 
@@ -2727,6 +2708,7 @@ type SheetPreviewRow = {
   status: string
   type: PropertyType | ''
   hasError: boolean
+  errors: string[]
 }
 
 type ImportSheetConfig = {
@@ -2754,60 +2736,64 @@ const EMPTY_BULK_UPLOAD_PREVIEW: BulkUploadPreview = {
   errors: 0,
 }
 
-function bulkCellText(value: unknown) {
-  return String(value ?? '').trim()
-}
-
-function normalizeBulkUploadType(value: unknown): PropertyType | '' {
-  const normalized = bulkCellText(value).toLowerCase().replace(/[\s-]+/g, '_')
-  return (
-    normalizePropertyTypeKey(normalized) ??
-    BULK_UPLOAD_TYPE_ALIASES[normalized] ??
-    (BULK_UPLOAD_PROPERTY_TYPES.has(normalized as PropertyType) ? (normalized as PropertyType) : '')
-  )
-}
-
-function validateBulkUploadPreviewRow(row: BulkUploadWorkbookRow) {
-  const errors: string[] = []
-  BULK_UPLOAD_REQUIRED_FIELDS.forEach((field) => {
-    if (!bulkCellText(row[field])) errors.push(`${field} is required`)
-  })
-  if (bulkCellText(row.type) && !normalizeBulkUploadType(row.type)) {
-    errors.push('property type is not supported')
-  }
-  if (bulkCellText(row.pincode) && !/^\d{6}$/.test(bulkCellText(row.pincode))) {
-    errors.push('pincode must contain 6 digits')
-  }
-  if (bulkCellText(row.price) && !(Number(row.price) > 0)) {
-    errors.push('price must be positive')
-  }
-  return errors
-}
-
-function workbookRowToPreviewRow(row: BulkUploadWorkbookRow, index: number): SheetPreviewRow {
+function workbookRowToPreviewRow(
+  row: BulkUploadWorkbookRow,
+  index: number,
+  presentKeys?: Set<string>,
+): SheetPreviewRow {
   const type = normalizeBulkUploadType(row.type)
-  const price = Number(row.price)
+  const price = parseBulkPrice(row.price)
   const location = [bulkCellText(row.locality), bulkCellText(row.city)].filter(Boolean).join(', ')
   const status = bulkCellText(row.status) || 'available'
+  const errors = validateNormalizedBulkRow(row, presentKeys)
   return {
     id: bulkCellText(row.referenceId || row.propertyId || row.id) || `ROW-${index + 2}`,
     title: bulkCellText(row.title) || 'Untitled property',
-    price: Number.isFinite(price) && price > 0 ? formatPrice(price) : '-',
+    price: price != null ? formatPrice(price) : '-',
     location: location || '-',
     status,
     type,
-    hasError: validateBulkUploadPreviewRow(row).length > 0,
+    hasError: errors.length > 0,
+    errors,
   }
+}
+
+function sheetTypeFromName(sheetName: string): PropertyType | '' {
+  return SHEET_TYPE[sheetName] ?? normalizePropertyTypeKey(sheetName) ?? ''
 }
 
 async function readBulkUploadPreview(file: File): Promise<BulkUploadPreview> {
   const sheets = await readWorkbook(file)
-  const worksheet = Object.values(sheets)[0]
-  if (!worksheet) throw new Error('Uploaded workbook does not contain a worksheet')
+  const sheetEntries = Object.entries(sheets)
+  if (!sheetEntries.length) throw new Error('Uploaded workbook does not contain a worksheet')
 
-  const workbookRows = (worksheet as BulkUploadWorkbookRow[])
-    .filter((row) => Object.values(row).some((value) => bulkCellText(value)))
-  const rows = workbookRows.map(workbookRowToPreviewRow)
+  const workbookRows: Array<{ row: BulkUploadWorkbookRow; presentKeys: Set<string> }> = []
+  for (const [sheetName, sheetRows] of sheetEntries) {
+    const sheetType = sheetTypeFromName(sheetName)
+    for (const raw of sheetRows as BulkUploadWorkbookRow[]) {
+      const presentKeys = presentBulkHeaderKeys(raw)
+      const normalized = normalizeBulkRow(raw)
+      if (!Object.values(normalized).some((value) => bulkCellText(value))) continue
+      if (sheetType) {
+        const rawType = bulkCellText(normalized.type)
+        const typed = normalizeBulkUploadType(rawType)
+        if (rawType && typed && typed !== sheetType) {
+          if (!bulkCellText(normalized.underlyingPropertyType) && !bulkCellText(normalized.actualPropertyType)) {
+            normalized.underlyingPropertyType = rawType
+          }
+        }
+        // Sheet tab is the listing category (NRI/Fractional "Property Type" is a subtype).
+        normalized.type = sheetType
+      }
+      // Master Sheet templates pre-allocate dozens of blank rows — only keep filled listings.
+      if (!isFilledBulkRow(normalized)) continue
+      workbookRows.push({ row: normalized, presentKeys })
+    }
+  }
+
+  const rows = workbookRows.map(({ row, presentKeys }, index) =>
+    workbookRowToPreviewRow(row, index, presentKeys),
+  )
   const countsByType = rows.reduce<Partial<Record<PropertyType, number>>>((counts, row) => {
     if (!row.type) return counts
     counts[row.type] = (counts[row.type] ?? 0) + 1
@@ -2999,12 +2985,25 @@ function templateRowToPayload(row: PropertyTemplateRow): Partial<AdminPropertyPa
 }
 
 function validateTemplateRow(row: PropertyTemplateRow) {
-  const required = ['title', 'type', 'city', 'locality', 'pincode', 'price']
-  for (const key of required) {
+  // Templates only enforce fields the row actually carries (Master Sheet columns vary by upload).
+  const always = ['title', 'type'] as const
+  for (const key of always) {
     if (!templateValue(row, key).trim()) return `${key} is required`
   }
-  if (!/^\d{6}$/.test(templateValue(row, 'pincode'))) return 'pincode must contain 6 digits'
-  if (!(Number(templateValue(row, 'price')) > 0)) return 'price must be positive'
+  const conditional = ['city', 'locality'] as const
+  for (const key of conditional) {
+    if (!(key in row)) continue
+    if (!templateValue(row, key).trim()) return `${key} is required`
+  }
+  const pin = templateValue(row, 'pincode')
+  if (pin) {
+    const digits = pin.replace(/\D/g, '')
+    if (digits.length >= 5 && digits.length <= 7 && !/^\d{6}$/.test(digits)) {
+      return 'pincode must contain 6 digits'
+    }
+  }
+  const price = templateValue(row, 'price')
+  if (price && !(Number(price) > 0)) return 'price must be positive'
   return ''
 }
 
@@ -3586,7 +3585,13 @@ function BulkUploadSection({
   const importWhen = importedAt ? formatImportDateTime(importedAt) : null
   const activeSheetType =
     importSheets.find((sheet) => sheet.label === activeTab)?.type ?? SHEET_TYPE[activeTab]
-  const activePreviewRows = uploadPreview.rows.filter((row) => row.type === activeSheetType)
+  const activePreviewRows = uploadPreview.rows.filter(
+    (row) => row.type === activeSheetType || (!row.type && row.hasError),
+  )
+  const previewErrorSamples = uploadPreview.rows
+    .filter((row) => row.hasError)
+    .slice(0, 5)
+    .map((row) => `Row ${row.id}: ${row.errors.join('; ')}`)
 
   return (
     <div className="mx-auto max-w-[1100px]">
@@ -3887,14 +3892,14 @@ function BulkUploadSection({
                           </span>
                         </td>
                         <td className="p-3">
-                          <span
-                            className={cn(
-                              'text-xs',
-                              row.hasError ? 'text-red-600' : 'text-green-600',
-                            )}
-                          >
-                            {row.hasError ? 'Needs Fix' : 'Ready'}
-                          </span>
+                          {row.hasError ? (
+                            <span className="text-xs text-red-600" title={row.errors.join('\n')}>
+                              {row.errors[0] || 'Needs Fix'}
+                              {row.errors.length > 1 ? ` (+${row.errors.length - 1})` : ''}
+                            </span>
+                          ) : (
+                            <span className="text-xs text-green-600">Ready</span>
+                          )}
                         </td>
                       </tr>
                     ))
@@ -3913,13 +3918,23 @@ function BulkUploadSection({
               <span className="text-amber-600">Warnings: {uploadPreview.warnings}</span>
               <span className="text-red-600">Errors: {uploadPreview.errors}</span>
             </div>
+            {previewErrorSamples.length > 0 && (
+              <ul className="mt-2 space-y-1 text-xs text-red-600">
+                {previewErrorSamples.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+                {uploadPreview.errors > previewErrorSamples.length ? (
+                  <li>…and {uploadPreview.errors - previewErrorSamples.length} more</li>
+                ) : null}
+              </ul>
+            )}
             {previewError && <p className="text-xs text-red-600">{previewError}</p>}
           </div>
 
           <Button
             type="button"
             className="w-full"
-            disabled={previewLoading || !!previewError}
+            disabled={previewLoading || !!previewError || uploadPreview.errors > 0 || uploadPreview.valid === 0}
             onClick={handleImport}
           >
             Validate And Import
@@ -4081,8 +4096,21 @@ export function PropertiesPage() {
     }
     setLoading(true)
     try {
+      // API max page size is 100 — page through so Master Sheet imports stay fully visible.
+      const pageSize = 100
+      const fetchAll = async (base: Parameters<typeof listAdminProperties>[1]) => {
+        const first = await listAdminProperties(session.accessToken, { ...base, limit: pageSize, page: 1 })
+        const total = Number(first.meta?.total ?? first.data.length)
+        const pages = Math.max(1, Math.ceil(total / pageSize))
+        if (pages === 1) return first.data
+        const rest = await Promise.all(
+          Array.from({ length: pages - 1 }, (_, i) =>
+            listAdminProperties(session.accessToken, { ...base, limit: pageSize, page: i + 2 }),
+          ),
+        )
+        return [...first.data, ...rest.flatMap((r) => r.data)]
+      }
       const listQuery = {
-        limit: 100,
         sort: 'newest' as const,
         ...(typeFilter ? { type: typeFilter } : {}),
         ...(statusFilter ? { status: statusFilter } : {}),
@@ -4090,11 +4118,11 @@ export function PropertiesPage() {
         ...(pageTab === 'featured' ? { featured: true } : {}),
         ...(pageTab === 'upcoming' ? { upcoming: true } : {}),
       }
-      const [activeResult, deletedResult] = await Promise.all([
-        listAdminProperties(session.accessToken, listQuery),
-        listAdminProperties(session.accessToken, { limit: 100, sort: 'newest', deletedOnly: true }),
+      const [active, deleted] = await Promise.all([
+        fetchAll(listQuery),
+        fetchAll({ sort: 'newest', deletedOnly: true }),
       ])
-      setProperties([...activeResult.data, ...deletedResult.data].map(enrichProperty))
+      setProperties([...active, ...deleted].map(enrichProperty))
     } catch (error) {
       setProperties([])
       showToast(error instanceof Error ? error.message : 'Failed to load properties')
@@ -4286,6 +4314,22 @@ export function PropertiesPage() {
 
   useEffect(() => {
     void loadProperties()
+  }, [loadProperties])
+
+  // Master Sheet / property edits: refetch the live catalog when the API publishes changes.
+  useEffect(() => {
+    const live = chatSocket()
+    if (!live) return undefined
+    const onChange = (payload?: { resources?: string[] }) => {
+      const resources = Array.isArray(payload?.resources) ? payload.resources : []
+      if (resources.includes('properties') || resources.length === 0) void loadProperties()
+    }
+    live.on('records:changed', onChange)
+    live.on('catalog:changed', onChange)
+    return () => {
+      live.off('records:changed', onChange)
+      live.off('catalog:changed', onChange)
+    }
   }, [loadProperties])
 
   const activeProperties = useMemo(

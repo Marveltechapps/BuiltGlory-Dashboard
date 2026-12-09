@@ -267,7 +267,9 @@ export function DocumentationStage({ acquisition, onStageChange }: Documentation
   const navigate = useNavigate()
   const agreed = acquisition.agreedPrice
   const token = acquisition.token?.payment as { amount?: number; method?: string } | undefined
-  const requiredDocIds = parseRequiredDocIds(acquisition.documentation?.requiredDocIds)
+  const requiredDocIdsKey = JSON.stringify(parseRequiredDocIds(acquisition.documentation?.requiredDocIds))
+  // Stable identity: the checklist re-applies required flags whenever this array changes.
+  const requiredDocIds = useMemo(() => JSON.parse(requiredDocIdsKey) as string[], [requiredDocIdsKey])
 
   const [documents, setDocuments] = useState<LegalDocumentItem[]>(() =>
     parseDocumentItems(acquisition.documentation?.documents) ?? createInitialDocuments(requiredDocIds),
@@ -399,23 +401,34 @@ export function DocumentationStage({ acquisition, onStageChange }: Documentation
   }, [acquisition.id])
 
   const lastPersistedDocRef = useRef<string | null>(null)
+  // The section PATCH replaces the whole documentation object, so patches issued in the same tick
+  // (e.g. requiredDocIds + documents from one toggle) must build on each other and be sent in order.
+  const pendingDocRef = useRef<Record<string, unknown> | null>(null)
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve())
 
-  const persistDocumentationPatch = async (patch: Record<string, unknown>) => {
+  const persistDocumentationPatch = (patch: Record<string, unknown>) => {
     const session = readAdminSession()
     if (!session?.accessToken) {
       showToastError('Admin session expired. Please sign in again.')
-      return
+      return Promise.resolve()
     }
-    const merged = { ...acquisition.documentation, ...patch }
+    const base = pendingDocRef.current ?? acquisition.documentation ?? {}
+    const merged = { ...base, ...patch }
     const mergedKey = JSON.stringify(merged)
-    if (mergedKey === JSON.stringify(acquisition.documentation ?? {}) || mergedKey === lastPersistedDocRef.current) return
+    if (mergedKey === JSON.stringify(base) || mergedKey === lastPersistedDocRef.current) return saveQueueRef.current
     lastPersistedDocRef.current = mergedKey
-    try {
-      const saved = await updateAdminAcquisitionSection(session.accessToken, acquisition.id, 'documentation', merged)
-      onStageChange(saved.stage, { documentation: saved.documentation })
-    } catch (error) {
-      showToastError(error instanceof Error ? error.message : 'Could not save documentation update')
-    }
+    pendingDocRef.current = merged
+    saveQueueRef.current = saveQueueRef.current.then(async () => {
+      try {
+        const saved = await updateAdminAcquisitionSection(session.accessToken, acquisition.id, 'documentation', merged)
+        if (pendingDocRef.current === merged) pendingDocRef.current = null
+        onStageChange(saved.stage, { documentation: saved.documentation })
+      } catch (error) {
+        if (pendingDocRef.current === merged) pendingDocRef.current = null
+        showToastError(error instanceof Error ? error.message : 'Could not save documentation update')
+      }
+    })
+    return saveQueueRef.current
   }
 
   const setPersistedDocuments: Dispatch<SetStateAction<LegalDocumentItem[]>> = (updater) => {
@@ -1398,7 +1411,8 @@ export function DocumentationStage({ acquisition, onStageChange }: Documentation
                   <Scale className="mt-0.5 size-5 shrink-0 text-purple-600" />
                   <div className="min-w-0 flex-1">
                     <p className="font-semibold text-foreground">
-                      Adv. {verification.advocate.name}
+                      {/^adv\.?\s/i.test(verification.advocate.name) ? '' : 'Adv. '}
+                      {verification.advocate.name}
                     </p>
                     <p className="text-xs text-muted-foreground">
                       Bar Council: {verification.advocate.barCouncilNumber}

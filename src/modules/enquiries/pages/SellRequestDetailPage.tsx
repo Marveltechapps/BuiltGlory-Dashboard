@@ -1717,13 +1717,13 @@ export function SellRequestDetailPage() {
                 <p>
                   {matchingAcq.referenceId} is linked to this listing
                 </p>
-                <p>Update acquisition to &apos;Acquired&apos; stage?</p>
+                <p>Continue this acquisition in the pipeline?</p>
                 <div className="flex gap-2">
                   <Button
                     size="sm"
                     onClick={() => navigate(`/admin/acquisition/${matchingAcq.id}`)}
                   >
-                    Yes, update now
+                    Open acquisition
                   </Button>
                   <Button size="sm" variant="outline" onClick={() => setMatchingAcq(null)}>
                     Skip for now

@@ -4,7 +4,7 @@ import type { CareNote } from './care'
 /* ------------------------------------------------------------------ */
 /* ORGANIC section: Organic page content, Built Glory Bytes panels,   */
 /* organic lead tags, and Home Monitoring (air & water sensors).      */
-/* All endpoints are answered by the prototype mock for now.          */
+/* Backed by /api/v1/admin/organic/* and /api/v1/admin/monitoring/*. */
 /* ------------------------------------------------------------------ */
 
 /* ---------- property types used on the Organic page ---------- */

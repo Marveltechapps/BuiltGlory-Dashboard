@@ -1,4 +1,4 @@
-import {
+﻿import {
   Fragment,
   useCallback,
   useEffect,
@@ -687,76 +687,6 @@ function buildDefaultHomeSections(): HomeScreenSection[] {
   ]
 }
 
-function buildDefaultHomeBanners(): HomeBanner[] {
-  return [
-    {
-      id: 'b1',
-      title: 'Premium Villas in Bangalore',
-      subtitle: 'Starting ₹2.5Cr onwards',
-      imageUrl: 'https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?w=800',
-      useImage: true,
-      bgColor: '#2563EB',
-      textColor: 'white',
-      ctaText: 'View Properties',
-      ctaColor: '#FFFFFF',
-      navigateTo: 'buy',
-      propertyId: null,
-      propertyTitle: null,
-      sectionLinkMode: null,
-      buyPrefilterType: 'villa',
-      sellPrefilterType: null,
-      externalUrl: null,
-      startDate: null,
-      expiryDate: null,
-      isActive: true,
-      order: 1,
-    },
-    {
-      id: 'b2',
-      title: 'NRI Investment Guide 2026',
-      subtitle: 'Expert tips for overseas buyers',
-      imageUrl: 'https://images.unsplash.com/photo-1560518883-ce09059eeffa?w=800',
-      useImage: true,
-      bgColor: '#1E3A5F',
-      textColor: 'white',
-      ctaText: 'Read Guide',
-      ctaColor: '#FFFFFF',
-      navigateTo: 'url',
-      propertyId: null,
-      propertyTitle: null,
-      sectionLinkMode: null,
-      buyPrefilterType: null,
-      sellPrefilterType: null,
-      externalUrl: 'https://builtglory.com/nri-guide',
-      startDate: null,
-      expiryDate: null,
-      isActive: true,
-      order: 2,
-    },
-    {
-      id: 'b3',
-      title: 'Zero Brokerage Plots',
-      subtitle: 'CMDA approved layouts',
-      imageUrl: 'https://images.unsplash.com/photo-1500382017468-9049fed747ef?w=800',
-      useImage: true,
-      bgColor: '#16A34A',
-      textColor: 'white',
-      ctaText: 'Explore Plots',
-      ctaColor: '#FFFFFF',
-      navigateTo: 'buy',
-      propertyId: null,
-      propertyTitle: null,
-      sectionLinkMode: null,
-      buyPrefilterType: 'plot',
-      sellPrefilterType: null,
-      externalUrl: null,
-      startDate: null,
-      expiryDate: null,
-      isActive: false,
-      order: 3,
-    },
-  ]
-}
 
 function normalizeHomeBanner(banner: HomeBanner): HomeBanner {
   const needsSectionMode =
@@ -927,32 +857,6 @@ interface ToolsOperationalConfig {
 
 const BOOST_DURATION_DAYS = 7
 
-const DEFAULT_BOOST_PLANS: BoostPlan[] = [
-  {
-    id: 'bp1',
-    name: 'Basic',
-    priceLabel: 'Free',
-    description: 'Standard visibility',
-    benefits: ['Listed in search', 'Basic analytics'],
-    active: true,
-  },
-  {
-    id: 'bp2',
-    name: 'Featured',
-    priceLabel: '₹999/week',
-    description: 'Highlighted in search results',
-    benefits: ['Featured badge', '2x visibility', 'Priority support'],
-    active: true,
-  },
-  {
-    id: 'bp3',
-    name: 'Premium',
-    priceLabel: '₹2499/week',
-    description: 'Top placement across the app',
-    benefits: ['Top placement', 'Home carousel', 'Dedicated manager'],
-    active: true,
-  },
-]
 
 function formatBoostDate(iso: string) {
   const parsed = new Date(iso)
@@ -1414,7 +1318,7 @@ const INITIAL_PUSH_HISTORY: PushNotification[] = []
 const INITIAL_CITIES: CityRow[] = []
 const INITIAL_LOCALITIES: LocalityRow[] = []
 const INITIAL_ZONES: MapZone[] = []
-const INITIAL_BOOST_PLANS: BoostPlan[] = DEFAULT_BOOST_PLANS
+const INITIAL_BOOST_PLANS: BoostPlan[] = []
 const INITIAL_ARCHIVED_BOOST_ORDERS: BoostOrder[] = []
 const INITIAL_INTERIOR: InteriorPackage[] = []
 const INITIAL_COUPONS: Coupon[] = []
@@ -1579,9 +1483,7 @@ export function ToolsPage() {
   const [toast, setToast] = useState<string | null>(null)
   const [contentItems, setContentItems] = useState<AdminContentItem[]>([])
 
-  const [homeBanners, setHomeBanners] = useState<HomeBanner[]>(() =>
-    buildDefaultHomeBanners().map(normalizeHomeBanner),
-  )
+  const [homeBanners, setHomeBanners] = useState<HomeBanner[]>([])
   const [bannerFormOpen, setBannerFormOpen] = useState(false)
   const [bannerDraft, setBannerDraft] = useState<HomeBannerDraft>(DEFAULT_HOME_BANNER_DRAFT)
   const [bannerImageTest, setBannerImageTest] = useState<'idle' | 'ok' | 'error'>('idle')

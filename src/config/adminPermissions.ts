@@ -117,6 +117,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, AdminPermission[]> = {
 
 export const SECTION_PERMISSIONS: Record<string, AdminPermission[]> = {
   enquiries: ['enquiries.read'],
+  livechat: ['support.read'],
   acquisition: ['acquisitions.read'],
   sales: ['sales.read'],
   properties: ['properties.read'],
@@ -153,6 +154,7 @@ const PATH_PERMISSION_RULES: Array<{ pattern: RegExp; permissions: AdminPermissi
   { pattern: /^\/admin\/settings\/feedback/, permissions: ['support.read'] },
   { pattern: /^\/admin\/settings\/legal/, permissions: ['support.write'] },
   { pattern: /^\/admin\/settings\/support/, permissions: ['support.read'] },
+  { pattern: /^\/admin\/live-chat/, permissions: ['support.read'] },
   { pattern: /^\/admin\/settings\/general/, permissions: ['admin.access.manage'] },
   { pattern: /^\/admin\/settings\/sla/, permissions: ['admin.access.manage', 'audit.read'] },
 ]

@@ -21,14 +21,19 @@ import { formatAdminApiError, readAdminSession } from '@/api/admin'
 import { sendAdminPushNotification } from '@/api/adminPushNotifications'
 import {
   exportAdminUserData,
+  getAdminDocumentReadUrl,
   getAdminUser,
   getRoleLabel,
   getUserTypeBadgeColor,
   updateAdminUserBlock,
   updateAdminUserFema,
+  updateAdminUserKyc,
   updateAdminUserProfile,
   type FemaCompliance,
   type FemaComplianceStatus,
+  type KycDocument,
+  type KycDocumentStatus,
+  type KycStatus,
   type User as AppUser,
   type UserRole,
   type UserType,
@@ -185,6 +190,187 @@ type ProfileEditForm = {
 }
 
 const USER_TYPE_OPTIONS: UserType[] = ['resident', 'nri', 'pio']
+
+function kycStatusBadge(status: KycStatus) {
+  if (status === 'verified') return <Badge className="bg-green-100 text-green-800">KYC Verified</Badge>
+  if (status === 'pending') return <Badge className="bg-amber-100 text-amber-800">Pending Review</Badge>
+  if (status === 'rejected') return <Badge variant="red">KYC Rejected</Badge>
+  return <Badge className="bg-muted text-muted-foreground">Not Submitted</Badge>
+}
+
+function docStatusBadge(status: KycDocumentStatus) {
+  if (status === 'verified') return <Badge className="bg-green-100 text-green-800">Verified</Badge>
+  if (status === 'rejected') return <Badge variant="red">Rejected</Badge>
+  if (status === 'uploaded') return <Badge className="bg-amber-100 text-amber-800">Uploaded</Badge>
+  if (status === 'expired') return <Badge className="bg-orange-100 text-orange-800">Expired</Badge>
+  return <Badge className="bg-muted text-muted-foreground">Missing</Badge>
+}
+
+function KycReviewCard({
+  user,
+  canReview,
+  onUpdated,
+  toastApi,
+  withSession,
+}: {
+  user: AppUser
+  canReview: boolean
+  onUpdated: (user: AppUser) => void
+  toastApi: ReturnType<typeof bindToast>
+  withSession: <T>(fn: (accessToken: string) => Promise<T>) => Promise<T | null>
+}) {
+  const [notes, setNotes] = useState(user.kycRejectionReason ?? '')
+  const [busy, setBusy] = useState(false)
+  const docs = user.kycDocuments ?? []
+
+  const run = async (body: Parameters<typeof updateAdminUserKyc>[2], success: string) => {
+    if (!canReview || busy) return
+    setBusy(true)
+    try {
+      const updated = await withSession((accessToken) => updateAdminUserKyc(accessToken, user.id, body))
+      if (updated) {
+        onUpdated(updated)
+        toastApi.success(success)
+      }
+    } catch (error) {
+      toastApi.error(error instanceof Error ? error.message : 'Unable to update KYC')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const patchDoc = (doc: KycDocument, status: KycDocumentStatus) => {
+    const reason = status === 'rejected' ? notes.trim() || 'Document rejected' : null
+    void run(
+      {
+        documentUpdates: [{ documentId: doc.id || doc.documentId, status, rejectionReason: reason }],
+        notes: status === 'rejected' ? reason : undefined,
+      },
+      status === 'verified' ? 'Document verified' : 'Document rejected',
+    )
+  }
+
+  const approveAll = () => {
+    const updates = docs
+      .filter((doc) => doc.status === 'uploaded' || doc.status === 'rejected' || doc.status === 'missing')
+      .map((doc) => ({ documentId: doc.id || doc.documentId, status: 'verified' as const }))
+    void run(
+      {
+        status: 'verified',
+        documentUpdates: updates.length ? updates : undefined,
+        notes: notes.trim() || null,
+      },
+      'KYC approved',
+    )
+  }
+
+  const rejectAll = () => {
+    const reason = notes.trim()
+    if (!reason) {
+      toastApi.error('Add a rejection reason before rejecting KYC')
+      return
+    }
+    const updates = docs.map((doc) => ({
+      documentId: doc.id || doc.documentId,
+      status: 'rejected' as const,
+      rejectionReason: reason,
+    }))
+    void run({ status: 'rejected', documentUpdates: updates, notes: reason }, 'KYC rejected')
+  }
+
+  const openDoc = async (doc: KycDocument) => {
+    const fileId = doc.documentId || doc.id
+    if (!fileId) {
+      toastApi.error('No file linked to this document')
+      return
+    }
+    try {
+      const result = await withSession((accessToken) => getAdminDocumentReadUrl(accessToken, fileId))
+      if (result?.readUrl) window.open(result.readUrl, '_blank', 'noopener,noreferrer')
+      else toastApi.error('Unable to open document')
+    } catch (error) {
+      toastApi.error(error instanceof Error ? error.message : 'Unable to open document')
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
+        <div>
+          <CardTitle className="text-base">KYC Verification</CardTitle>
+          <p className="text-xs text-muted-foreground">Review identity documents from Web + Customer App</p>
+        </div>
+        {kycStatusBadge(user.kycStatus)}
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <div className="grid gap-1 text-sm text-muted-foreground">
+          {user.kycSubmittedAt && <p>Submitted {formatFullDate(user.kycSubmittedAt)}</p>}
+          {user.kycVerifiedAt && user.kycStatus === 'verified' && <p>Verified {formatFullDate(user.kycVerifiedAt)}</p>}
+          {user.kycRejectionReason && user.kycStatus === 'rejected' && (
+            <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-800">
+              {user.kycRejectionReason}
+            </p>
+          )}
+          {docs.length === 0 && <p>No KYC documents uploaded yet.</p>}
+        </div>
+
+        {docs.length > 0 && (
+          <ul className="space-y-3">
+            {docs.map((doc) => (
+              <li key={doc.id || doc.documentId} className="rounded-lg border border-border p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-medium capitalize">{doc.type.replace(/_/g, ' ')}</p>
+                    <p className="text-xs text-muted-foreground">{doc.name}</p>
+                  </div>
+                  {docStatusBadge(doc.status)}
+                </div>
+                {doc.rejectionReason && (
+                  <p className="mt-2 text-xs text-red-700">{doc.rejectionReason}</p>
+                )}
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button type="button" size="sm" variant="outline" onClick={() => void openDoc(doc)}>
+                    View
+                  </Button>
+                  {canReview && doc.status !== 'verified' && (
+                    <Button type="button" size="sm" disabled={busy} onClick={() => patchDoc(doc, 'verified')}>
+                      Verify
+                    </Button>
+                  )}
+                  {canReview && doc.status !== 'rejected' && (
+                    <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => patchDoc(doc, 'rejected')}>
+                      Reject
+                    </Button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {canReview && (
+          <>
+            <textarea
+              rows={3}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Review notes / rejection reason…"
+              className="w-full rounded-md border border-border bg-input px-3 py-2 text-sm"
+            />
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" size="sm" disabled={busy || user.kycStatus === 'verified'} onClick={approveAll}>
+                Approve KYC
+              </Button>
+              <Button type="button" size="sm" variant="outline" disabled={busy} onClick={rejectAll}>
+                Reject KYC
+              </Button>
+            </div>
+          </>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
 
 function FemaComplianceCard({
   user,
@@ -1017,6 +1203,7 @@ export function UserDetailPage() {
               >
                 {getRoleLabel(user.role)}
               </span>
+              {kycStatusBadge(user.kycStatus)}
               {user.isBlocked && <Badge variant="red">Blocked</Badge>}
               {user.userType === 'pio' && (
                 <span className="rounded bg-orange-500 px-2 py-0.5 text-xs font-bold text-white">
@@ -1154,6 +1341,14 @@ export function UserDetailPage() {
       <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_320px]">
         {/* Left column */}
         <div className="min-w-0 space-y-6">
+          <KycReviewCard
+            user={user}
+            canReview={canReviewUser}
+            toastApi={toastApi}
+            withSession={withSession}
+            onUpdated={replaceUser}
+          />
+
           {(user.userType === 'nri' || user.userType === 'pio') && canReviewFema && (
             <FemaComplianceCard
               user={user}

@@ -58,8 +58,8 @@ function colIndex(ref: string) {
   return n - 1;
 }
 
-/** Returns { sheetName: rows[] } using the first row of each sheet as headers. */
-export async function readWorkbook(file: File): Promise<Record<string, SheetRows>> {
+/** Returns raw cell grids per sheet (row-major). Useful when the header row is not row 1. */
+export async function readWorkbookGrids(file: File): Promise<Record<string, string[][]>> {
   const files = await unzip(await file.arrayBuffer());
   const shared = Array.from(parseXml(files.get('xl/sharedStrings.xml')).getElementsByTagName('si')).map((si) =>
     Array.from(si.getElementsByTagName('t')).map((t) => t.textContent ?? '').join(''),
@@ -68,15 +68,18 @@ export async function readWorkbook(file: File): Promise<Record<string, SheetRows
   const rels = parseXml(files.get('xl/_rels/workbook.xml.rels'));
   const relTarget: Record<string, string> = {};
   Array.from(rels.getElementsByTagName('Relationship')).forEach((r) => (relTarget[r.getAttribute('Id') ?? ''] = r.getAttribute('Target') ?? ''));
-  const result: Record<string, SheetRows> = {};
+  const result: Record<string, string[][]> = {};
   Array.from(wb.getElementsByTagName('sheet')).forEach((s, i) => {
     const name = s.getAttribute('name') ?? 'Sheet' + (i + 1);
     const rid = s.getAttribute('r:id') ?? s.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id') ?? '';
     const target = relTarget[rid] || 'worksheets/sheet' + (i + 1) + '.xml';
     const path = target.startsWith('/') ? target.slice(1) : 'xl/' + target.replace(/^\.\//, '');
     const doc = parseXml(files.get(path));
-    const grid: string[][] = [];
+    // Preserve Excel row numbers so blank spacer rows above the header stay aligned.
+    const byRow = new Map<number, string[]>();
+    let maxRow = 0;
     Array.from(doc.getElementsByTagName('row')).forEach((row) => {
+      const rowNum = Number(row.getAttribute('r') || 0);
       const cells: string[] = [];
       Array.from(row.getElementsByTagName('c')).forEach((c) => {
         const t = c.getAttribute('t');
@@ -85,14 +88,29 @@ export async function readWorkbook(file: File): Promise<Record<string, SheetRows
         const value = t === 's' ? shared[Number(v)] ?? '' : t === 'inlineStr' ? inline : v;
         cells[colIndex(c.getAttribute('r') ?? 'A1')] = value;
       });
-      grid.push(cells);
+      if (rowNum > 0) {
+        byRow.set(rowNum, cells);
+        maxRow = Math.max(maxRow, rowNum);
+      } else {
+        byRow.set(byRow.size + 1, cells);
+        maxRow = Math.max(maxRow, byRow.size);
+      }
     });
-    const headers = (grid[0] ?? []).map((h) => String(h ?? '').trim());
-    result[name] = grid
-      .slice(1)
-      .filter((r) => r.some((v) => String(v ?? '').trim() !== ''))
-      .map((r) => Object.fromEntries(headers.map((h, j) => [h || 'Column ' + (j + 1), String(r[j] ?? '').trim()])));
+    const grid: string[][] = [];
+    for (let r = 1; r <= maxRow; r++) grid.push(byRow.get(r) ?? []);
+    result[name] = grid;
   });
+  return result;
+}
+
+/** Returns { sheetName: rows[] } using detected header rows (skips title/banner rows). */
+export async function readWorkbook(file: File): Promise<Record<string, SheetRows>> {
+  const { gridToObjectRows } = await import('./bulkUploadNormalize');
+  const grids = await readWorkbookGrids(file);
+  const result: Record<string, SheetRows> = {};
+  for (const [name, grid] of Object.entries(grids)) {
+    result[name] = gridToObjectRows(grid);
+  }
   return result;
 }
 

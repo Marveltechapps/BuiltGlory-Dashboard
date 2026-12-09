@@ -37,7 +37,7 @@ import {
   type PreferredContact,
   type SalesPerson,
 } from '@/api/adminEnquiries'
-import { createAdminSalesDeal, listAdminSalesDeals } from '@/api/adminSales'
+import { convertAdminBuyEnquiryToDeal } from '@/api/adminSales'
 import { createAdminCommunicationLog, listAdminCommunicationLogs } from '@/api/adminCommunicationLogs'
 import { isValidPhone } from '@/lib/adminActions'
 import {
@@ -544,41 +544,13 @@ export function EnquiryDetailPage() {
 
     setSaving(true)
     try {
-      const existing = await listAdminSalesDeals(session.accessToken, {
-        sourceEnquiryId: enquiry.id,
-        limit: 1,
-      })
-      const existingDeal = existing.data[0]
-      if (existingDeal) {
-        navigate(`/admin/sales/${existingDeal.id}`)
-        return
-      }
-
       const propertyPrice = parseEnquiryPrice(enquiry.propertyPrice)
-      const deal = await createAdminSalesDeal(session.accessToken, {
-        buyerId: enquiry.buyerId,
-        propertyId: enquiry.propertyId,
-        sourceEnquiryId: enquiry.id,
-        stage: 'active_leads',
+      const deal = await convertAdminBuyEnquiryToDeal(session.accessToken, enquiry.id, {
         priority: isPreferredVisitTimePassed(enquiry) ? 'high' : 'normal',
-        assignedTo,
-        buyerSnapshot: {
-          name: enquiry.buyerName,
-          phone: enquiry.phone,
-          email: enquiry.email,
-          userType: enquiry.userType,
-        },
-        propertySnapshot: {
-          title: enquiry.propertyTitle,
-          type: enquiry.propertyType,
-          location: enquiry.propertyLocation,
-          price: propertyPrice,
-        },
-        financials: {
-          offeredPrice: propertyPrice || null,
-        },
+        assignedTo: assignedTo || undefined,
+        financials: { offeredPrice: propertyPrice || null },
       })
-      setToast('Sales deal created.')
+      setToast('Sales deal ready.')
       navigate(`/admin/sales/${deal.id}`)
     } catch (error) {
       setToast(error instanceof AdminApiError ? error.message : 'Unable to move enquiry to sales pipeline')

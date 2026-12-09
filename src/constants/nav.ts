@@ -35,6 +35,9 @@ export const navigation: NavSection[] = [
     ['buy', 'Buy Enquiries', '/admin/enquiries/buy', 'update'], ['sell', 'Sell Requests', '/admin/enquiries/sell'], ['visits', 'Visits', '/admin/enquiries/visits'],
     ['callbacks', 'Callbacks', '/admin/enquiries/callbacks', 'update'], ['interior', 'Interior Leads', '/admin/enquiries/interior'], ['chat', 'Chat', '/admin/enquiries/chat'],
   ], 'update'),
+  section('livechat', 'Live Chat', 'message-circle', [
+    ['inbox', 'Live Chat', '/admin/live-chat', 'new'],
+  ], 'new'),
   section('acquisition', 'Acquisition Pipeline', 'building-2', [
     ['all', 'All', '/admin/acquisition/all'], ['pending', 'Pending Review', '/admin/acquisition/pending'], ['inspection', 'Site Inspection', '/admin/acquisition/inspection'],
     ['valuation', 'Valuation', '/admin/acquisition/valuation'], ['negotiation', 'Negotiation', '/admin/acquisition/negotiation'], ['token', 'Token to Seller', '/admin/acquisition/token'],
@@ -52,7 +55,12 @@ export const navigation: NavSection[] = [
     ['featured', 'Featured', '/admin/properties/featured'], ['upcoming', 'Upcoming', '/admin/properties/upcoming'], ['templates', 'Templates', '/admin/properties/templates'],
     ['categories', 'Categories & Filters', '/admin/properties/categories', 'update'], ['photos', 'Photo Review', '/admin/properties/photos'],
   ], 'update'),
-  section('users', 'Users', 'users', [['all', 'All Users', '/admin/users/all'], ['buyers', 'Buyers', '/admin/users/buyers'], ['sellers', 'Sellers', '/admin/users/sellers']]),
+  section('users', 'Users', 'users', [
+    ['all', 'All Users', '/admin/users/all'],
+    ['buyers', 'Buyers', '/admin/users/buyers'],
+    ['sellers', 'Sellers', '/admin/users/sellers'],
+    ['kyc', 'KYC Review', '/admin/users/kyc'],
+  ]),
   section('nri', 'NRI Maintenance', 'globe-2', [
     ['contracts', 'Contracts', '/admin/nri/contracts'], ['operations', 'Operations', '/admin/nri/operations'], ['billing', 'Billing', '/admin/nri/billing'],
   ]),
@@ -100,5 +108,6 @@ export const DETAIL_ROUTES: Array<[RegExp, string, string]> = [
   [/^\/admin\/properties\/[^/]+$/, 'Property detail', 'properties'],
   [/^\/admin\/users\/[^/]+$/, 'User detail', 'users'],
   [/^\/admin\/settings\/support\/[^/]+$/, 'Support Ticket detail', 'admin'],
+  [/^\/admin\/live-chat/, 'Live Chat', 'livechat'],
   [/^\/admin\/nri\/contracts\/[^/]+$/, 'NRI contract', 'nri'],
 ];

@@ -233,6 +233,12 @@ const PROPERTY_TYPE_ALIASES: Record<string, PropertyType> = {
   'nri services': 'nri',
   'land and landbank': 'land',
   'land & landbank': 'land',
+  'land asset': 'land',
+  land_asset: 'land',
+  'senior citizen home': 'residential',
+  senior_citizen_home: 'residential',
+  'senior citizen': 'residential',
+  villa: 'villa',
 }
 
 function normalizePropertyTypeToken(type: string) {

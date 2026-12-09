@@ -344,6 +344,27 @@ export async function createAdminSalesDeal(accessToken: string, body: CreateSale
   return mapSalesDeal(data)
 }
 
+export type ConvertEnquiryToDealInput = {
+  priority?: DealPriority
+  assignedTo?: string | null
+  notes?: string
+  financials?: { offeredPrice?: number | null }
+}
+
+/** Idempotent: returns the open deal for the enquiry if one exists and keeps enquiry.dealId in sync. */
+export async function convertAdminBuyEnquiryToDeal(
+  accessToken: string,
+  enquiryId: string,
+  body: ConvertEnquiryToDealInput = {},
+) {
+  const data = await adminApiRequest<RawEntity>(`/admin/buy-enquiries/${enquiryId}/convert-to-deal`, {
+    accessToken,
+    method: 'POST',
+    body: body as Record<string, unknown>,
+  })
+  return mapSalesDeal(data)
+}
+
 export async function listAdminSalesDealRecommendations(
   accessToken: string,
   dealId: string,

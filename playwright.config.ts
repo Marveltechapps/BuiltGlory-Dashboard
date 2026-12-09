@@ -1,13 +1,13 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, devices } from '@playwright/test';
+import { ADMIN_EMAIL, ADMIN_PASSWORD, API_URL as API, APP_URL as APP, STACK_DIR } from './e2e/helpers/env';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const serviceRoot = path.resolve(root, '..', 'BG-Service');
-const API = process.env.E2E_API_URL || 'http://127.0.0.1:5002';
-// Prefer localhost: on Windows Vite may bind ::1 only, so 127.0.0.1:5174 can fail.
-const APP = process.env.E2E_APP_URL || 'http://localhost:5174';
 const startServers = process.env.E2E_START_SERVERS !== '0';
+// Default: an isolated in-memory MongoDB stack. Set E2E_MONGODB_URI only to point the API at another local test DB.
+const externalMongo = process.env.E2E_MONGODB_URI;
 
 /** QA-BUG-010: refuse to start the API against a shared/production MongoDB. */
 const assertSafeMongoUri = (uri: string | undefined, label: string) => {
@@ -31,16 +31,56 @@ const assertSafeMongoUri = (uri: string | undefined, label: string) => {
   if (!isLocal || looksShared) {
     throw new Error(
       `[E2E safety] ${label} does not look like an isolated local/test database. ` +
-        `Refusing to start. Use E2E_START_SERVERS=0 with an already-isolated API, or set E2E_MONGODB_URI to a local URI.`
+        `Refusing to start. Unset E2E_MONGODB_URI to use the in-memory stack, or use E2E_START_SERVERS=0 with an already-isolated API.`
     );
   }
 };
 
-if (startServers) {
-  assertSafeMongoUri(process.env.E2E_MONGODB_URI || process.env.MONGODB_URI, 'E2E_MONGODB_URI / MONGODB_URI');
-}
+if (startServers && externalMongo !== undefined) assertSafeMongoUri(externalMongo, 'E2E_MONGODB_URI');
 
 const reuseExistingServer = process.env.E2E_REUSE_SERVER === '1';
+const apiPort = new URL(API).port || '5002';
+const appPort = new URL(APP).port || '5174';
+
+const apiServer = externalMongo
+  ? {
+      command: 'node src/server.js',
+      cwd: serviceRoot,
+      url: `${API}/health`,
+      // Default false so a developer Atlas server on :5002 is never reused silently (QA-BUG-010).
+      reuseExistingServer,
+      timeout: 180_000,
+      env: {
+        ...process.env,
+        PORT: apiPort,
+        NODE_ENV: 'test',
+        MONGODB_URI: externalMongo,
+        REDIS_URL: process.env.E2E_REDIS_URL || 'redis://127.0.0.1:6379/13',
+        SMS_DELIVERY_MODE: 'log',
+        AWS_S3_BUCKET: '',
+        AWS_ACCESS_KEY_ID: '',
+        AWS_SECRET_ACCESS_KEY: '',
+      },
+    }
+  : {
+      // In-memory replica set + Redis DB 13 + seeded admin; never loads BG-Service/.env.
+      command: 'node scripts/e2e-stack.mjs',
+      cwd: serviceRoot,
+      wait: { stdout: /\[e2e-stack\] ready/ },
+      timeout: 240_000,
+      env: {
+        ...process.env,
+        E2E_STACK_DIR: STACK_DIR,
+        E2E_API_PORT: apiPort,
+        E2E_MONGO_PORT: process.env.E2E_MONGO_PORT || '27019',
+        E2E_REDIS_DB: process.env.E2E_REDIS_DB || '13',
+        E2E_ADMIN_EMAIL: ADMIN_EMAIL,
+        E2E_ADMIN_PASSWORD: ADMIN_PASSWORD,
+        E2E_WEB_URL: APP,
+        E2E_DASHBOARD_URL: APP,
+        E2E_REUSE: reuseExistingServer ? '1' : '0',
+      },
+    };
 
 export default defineConfig({
   testDir: './e2e',
@@ -61,30 +101,16 @@ export default defineConfig({
     // Video needs Playwright ffmpeg; keep off so UI e2e can run without an extra binary install.
     video: 'off',
   },
-  projects: [{ name: 'chromium' }],
+  projects: [
+    { name: 'chromium', testIgnore: /responsive\.spec\.ts$/ },
+    { name: 'tablet', testMatch: /responsive\.spec\.ts$/, use: { viewport: { width: 820, height: 1180 } } },
+    { name: 'mobile', testMatch: /responsive\.spec\.ts$/, use: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } },
+  ],
   webServer: startServers
     ? [
+        apiServer,
         {
-          command: 'node src/server.js',
-          cwd: serviceRoot,
-          url: `${API}/health`,
-          // Default false so a developer Atlas server on :5002 is never reused silently (QA-BUG-010).
-          reuseExistingServer,
-          timeout: 180_000,
-          env: {
-            ...process.env,
-            PORT: '5002',
-            NODE_ENV: process.env.NODE_ENV || 'test',
-            MONGODB_URI: process.env.E2E_MONGODB_URI || process.env.MONGODB_URI || '',
-            REDIS_URL: process.env.E2E_REDIS_URL || process.env.REDIS_URL || '',
-            SMS_DELIVERY_MODE: 'log',
-            AWS_S3_BUCKET: '',
-            AWS_ACCESS_KEY_ID: '',
-            AWS_SECRET_ACCESS_KEY: '',
-          },
-        },
-        {
-          command: 'npx vite --host 127.0.0.1 --port 5174 --strictPort',
+          command: `npx vite --host 127.0.0.1 --port ${appPort} --strictPort`,
           cwd: root,
           url: APP,
           reuseExistingServer,
@@ -92,6 +118,7 @@ export default defineConfig({
           env: {
             ...process.env,
             VITE_API_URL: API,
+            VITE_SOCKET_URL: API,
           },
         },
       ]

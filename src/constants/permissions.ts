@@ -46,7 +46,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, AdminPermission[]> = {
 };
 
 const SECTION_PERMISSIONS: Record<string, AdminPermission[]> = {
-  enquiries: ['enquiries.read'], acquisition: ['acquisitions.read'], sales: ['sales.read'], properties: ['properties.read'], users: ['users.read'],
+  enquiries: ['enquiries.read'], livechat: ['support.read'], acquisition: ['acquisitions.read'], sales: ['sales.read'], properties: ['properties.read'], users: ['users.read'],
   nri: ['nri.read', 'maintenance.jobs'], site: ['properties.write', 'admin.access.manage'], content: ['content.write', 'admin.access.manage'], monitoring: ['monitoring.read'],
   reports: ['sales.read', 'audit.read'], tools: ['properties.write', 'support.write', 'admin.access.manage'], admin: ['support.read', 'admin.access.manage', 'audit.read'],
 };
@@ -59,7 +59,7 @@ const PATH_RULES: Array<[RegExp, AdminPermission[]]> = [
   [/^\/admin\/properties/, ['properties.read']], [/^\/admin\/users/, ['users.read']], [/^\/admin\/reports\/acquisition/, ['acquisitions.read']], [/^\/admin\/reports\/export/, ['audit.read']], [/^\/admin\/reports/, ['sales.read']],
   [/^\/admin\/tools/, ['properties.write', 'support.write', 'admin.access.manage']], [/^\/admin\/settings\/access/, ['admin.access.manage']],
   [/^\/admin\/settings\/audit/, ['audit.read']], [/^\/admin\/settings\/feedback/, ['support.read']], [/^\/admin\/settings\/legal/, ['support.write']],
-  [/^\/admin\/settings\/support/, ['support.read']], [/^\/admin\/settings\/general/, ['admin.access.manage']], [/^\/admin\/settings\/sla/, ['admin.access.manage', 'audit.read']],
+  [/^\/admin\/settings\/support/, ['support.read']], [/^\/admin\/live-chat/, ['support.read']], [/^\/admin\/settings\/general/, ['admin.access.manage']], [/^\/admin\/settings\/sla/, ['admin.access.manage', 'audit.read']],
 ];
 
 export interface PermissionSubject {

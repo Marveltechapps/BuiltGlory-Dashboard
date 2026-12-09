@@ -3,7 +3,6 @@ import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { findSection, findTab, navigation, OVERVIEW } from '../../constants/nav';
 import { allowedSections } from '../../constants/permissions';
-import { ChangeTag } from '../../components/ui/ChangeTag';
 import { Icon } from '../../components/ui/Icon';
 import { Skeleton } from '../../components/ui/Skeleton';
 import { useOnlineStatus } from '../../hooks/useDomUtils';
@@ -97,13 +96,18 @@ export function AdminLayout() {
             : resource === 'deals' ? ['sales-deals', 'sales-deal', 'overview']
               : resource === 'locations' ? ['locations']
                 : resource === 'boostOrders' ? ['boost-orders']
-                  : [resource]
+                  : resource === 'properties' ? ['properties', 'property', 'overview', 'admin-properties']
+                    : [resource]
       ));
       if (!keys.length) return;
       keys.forEach((key) => { void qc.invalidateQueries({ queryKey: [key] }); });
     };
     live.on('records:changed', onChange);
-    return () => { live.off('records:changed', onChange); };
+    live.on('catalog:changed', onChange);
+    return () => {
+      live.off('records:changed', onChange);
+      live.off('catalog:changed', onChange);
+    };
   }, [qc, token]);
   const badges = overview.data?.navBadges ?? {};
 
@@ -135,9 +139,17 @@ export function AdminLayout() {
   const section = findSection(pathname);
   const allowedSection = section && allowedSections(admin).find((s) => s.id === section.id);
   const tabs = !isOverview && allowedSection ? allowedSection.tabs : [];
+  // Single-tab sections (e.g. Live Chat) skip the strip — the sidebar already names the module.
+  const showTabs = tabs.length > 1;
   // Detail pages (no exact tab) take the title of the section whose default path shares their prefix, as in the reference.
   const sectionByPrefix = navigation.find((s) => pathname.startsWith(`${s.defaultPath.split('/').slice(0, 3).join('/')}/`));
-  const pageTitle = isOverview ? 'Overview' : tab ? tab.label : (sectionByPrefix?.label ?? 'Admin');
+  const pageTitle = isOverview
+    ? 'Overview'
+    : !showTabs && allowedSection
+      ? allowedSection.label
+      : tab
+        ? tab.label
+        : (sectionByPrefix?.label ?? 'Admin');
 
   return (
     <div className={styles.shell}>
@@ -165,13 +177,12 @@ export function AdminLayout() {
         <div className={styles.body}>
           {offline && <div className={styles.offline} role="alert">⚠️ You are offline. Changes may not be saved.</div>}
           {backOnline && <div className={styles.online} role="status">✅ Back online!</div>}
-          {tabs.length > 0 && (
+          {showTabs && (
             <div className={styles.tabsBar}>
               <nav ref={tabsRef} aria-label={section!.label + ' tabs'} className={styles.tabs}>
                 {tabs.map((t) => (
                   <Link key={t.path} to={t.path} className={[styles.tab, t.path === pathname ? styles.tabActive : ''].join(' ')} aria-current={t.path === pathname ? 'page' : undefined}>
                     {t.label}
-                    {t.tag && <ChangeTag kind={t.tag} compact className={styles.tabTag} />}
                   </Link>
                 ))}
               </nav>

@@ -13,8 +13,9 @@ export const FEMA_LABEL: Record<string, string> = {
   not_checked: 'Not Checked',
 };
 
-export const USER_TAB: Record<string, 'all' | 'buyers' | 'sellers'> = {
+export const USER_TAB: Record<string, 'all' | 'buyers' | 'sellers' | 'kyc'> = {
   '/admin/users/all': 'all',
   '/admin/users/buyers': 'buyers',
   '/admin/users/sellers': 'sellers',
+  '/admin/users/kyc': 'kyc',
 };

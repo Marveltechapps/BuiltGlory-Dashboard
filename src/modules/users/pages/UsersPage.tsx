@@ -16,10 +16,12 @@ import { Button } from '@/components/base/button'
 import { readAdminSession } from '@/api/admin'
 import {
   getFemaBadgeLabel,
+  getKycStatusLabel,
   getRoleLabel,
   getUserTypeBadgeColor,
   listAdminUsers,
   shouldShowFemaWarning,
+  type KycStatus,
   type User,
   type UserRole,
   type UserType,
@@ -36,11 +38,18 @@ function openWhatsApp(phone: string) {
   window.open(`https://wa.me/${phoneDigits(phone)}`, '_blank')
 }
 
-type PageTab = 'all' | 'buyers' | 'sellers'
+type PageTab = 'all' | 'buyers' | 'sellers' | 'kyc'
 type ViewMode = 'table' | 'card'
 type RoleFilter = 'all' | UserRole
 type BuyersChipFilter = 'all' | 'active' | 'past' | 'high_value'
 type SellersChipFilter = 'all' | 'active'
+
+const KYC_BADGE_CLASSES: Record<KycStatus, string> = {
+  verified: 'bg-green-100 text-green-800',
+  pending: 'bg-amber-100 text-amber-800',
+  rejected: 'bg-red-100 text-red-800',
+  not_submitted: 'bg-muted text-muted-foreground',
+}
 
 const VIEW_STORAGE_KEY = 'builtglory-users-view'
 const DAYS_90_MS = 90 * 24 * 60 * 60 * 1000
@@ -69,6 +78,7 @@ const COUNTRY_FLAGS: Record<string, string> = {
 function getPageTab(pathname: string): PageTab {
   if (pathname.includes('/users/buyers')) return 'buyers'
   if (pathname.includes('/users/sellers')) return 'sellers'
+  if (pathname.includes('/users/kyc')) return 'kyc'
   return 'all'
 }
 
@@ -176,7 +186,22 @@ function matchesRoleFilter(user: User, role: RoleFilter) {
 function tabBaseFilter(user: User, tab: PageTab) {
   if (tab === 'buyers') return user.role === 'buyer' || user.role === 'both'
   if (tab === 'sellers') return user.role === 'seller' || user.role === 'both'
+  if (tab === 'kyc') return user.kycStatus === 'pending' || user.kycStatus === 'rejected'
   return true
+}
+
+function KycBadge({ status }: { status: KycStatus }) {
+  return (
+    <span
+      title={getKycStatusLabel(status)}
+      className={cn(
+        'inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold',
+        KYC_BADGE_CLASSES[status],
+      )}
+    >
+      {getKycStatusLabel(status)}
+    </span>
+  )
 }
 
 function countryFlag(country: string) {
@@ -570,6 +595,7 @@ function UsersTable({
                 <div className="flex flex-col gap-1">
                   <UserTypeBadge type={user.userType} />
                   <RoleBadge role={user.role} />
+                  <KycBadge status={user.kycStatus} />
                   <FemaBadge user={user} />
                 </div>
               </td>
@@ -712,6 +738,7 @@ function UserCard({
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <UserTypeBadge type={user.userType} />
         <RoleBadge role={user.role} />
+        <KycBadge status={user.kycStatus} />
         <FemaBadge user={user} />
         {user.userType === 'nri' && (
           <span className="text-sm" aria-label={user.country}>
@@ -795,7 +822,10 @@ export function UsersPage() {
     setLoading(true)
     setLoadError(null)
     try {
-      const result = await listAdminUsers(session.accessToken)
+      const result = await listAdminUsers(session.accessToken, {
+        limit: 100,
+        ...(pageTab === 'kyc' ? { kycStatus: 'pending' } : {}),
+      })
       setUsers(result.data)
     } catch (error) {
       setUsers([])
@@ -803,7 +833,7 @@ export function UsersPage() {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [pageTab])
 
   useEffect(() => {
     void loadUsers()
@@ -892,6 +922,7 @@ export function UsersPage() {
     if (roleFilter !== 'all') return getRoleLabel(roleFilter).toLowerCase()
     if (pageTab === 'buyers') return 'buyer'
     if (pageTab === 'sellers') return 'seller'
+    if (pageTab === 'kyc') return 'pending KYC'
     return 'matching'
   }, [roleFilter, pageTab])
 

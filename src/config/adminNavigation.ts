@@ -8,6 +8,7 @@ import {
   Building,
   Building2,
   LayoutDashboard,
+  MessageCircle,
   MessageSquare,
   Shield,
   TrendingUp,
@@ -77,6 +78,16 @@ export const ADMIN_NAV_SECTIONS: NavSection[] = [
     ],
   },
   {
+    id: 'livechat',
+    label: 'Live Chat',
+    icon: MessageCircle,
+    defaultPath: '/admin/live-chat',
+    tag: 'new',
+    tabs: [
+      { id: 'inbox', label: 'Live Chat', path: '/admin/live-chat', tag: 'new' },
+    ],
+  },
+  {
     id: 'acquisition',
     label: 'Acquisition Pipeline',
     icon: Building2,
@@ -141,6 +152,7 @@ export const ADMIN_NAV_SECTIONS: NavSection[] = [
       { id: 'all', label: 'All Users', path: '/admin/users/all' },
       { id: 'buyers', label: 'Buyers', path: '/admin/users/buyers' },
       { id: 'sellers', label: 'Sellers', path: '/admin/users/sellers' },
+      { id: 'kyc', label: 'KYC Review', path: '/admin/users/kyc' },
     ],
   },
   {

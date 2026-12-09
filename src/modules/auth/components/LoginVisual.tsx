@@ -330,10 +330,10 @@ interface Showcase {
 }
 
 const SHOWCASE: Showcase[] = [
-  { art: ApartmentArt, title: '3 BHK Apartment', place: 'Sarjapur Road, Bengaluru', price: '₹85 L', badge: { label: 'Verified by Builtglory', icon: 'badge-check', tone: 'rgba(16, 185, 129, 0.9)' } },
-  { art: VillaArt, title: 'Villa with private pool', place: 'ECR, Chennai', price: '₹2.4 Cr', badge: { label: 'For sale', icon: 'badge-check', tone: 'rgba(59, 130, 246, 0.9)' } },
-  { art: SeniorArt, title: 'Senior-friendly home', place: 'Adyar, Chennai · Lift · hospital 1.2 km', price: '₹4.5 Cr', badge: { label: 'Senior-friendly', icon: 'heart-handshake', tone: 'rgba(139, 92, 246, 0.9)' } },
-  { art: NriArt, title: 'Home looked after for NRIs', place: 'OMR, Chennai · Buy + Maintenance', price: '₹1.04 Cr', badge: { label: 'NRI Maintenance', icon: 'globe-2', tone: 'rgba(14, 165, 233, 0.9)' } },
+  { art: ApartmentArt, title: 'Verified homes', place: 'Legally checked listings', price: '', badge: { label: 'Verified by Builtglory', icon: 'badge-check', tone: 'rgba(16, 185, 129, 0.9)' } },
+  { art: VillaArt, title: 'Sell without brokerage', place: 'Direct to serious buyers', price: '', badge: { label: 'For sale', icon: 'badge-check', tone: 'rgba(59, 130, 246, 0.9)' } },
+  { art: SeniorArt, title: 'Senior-friendly living', place: 'Access, care and nearby essentials', price: '', badge: { label: 'Senior-friendly', icon: 'heart-handshake', tone: 'rgba(139, 92, 246, 0.9)' } },
+  { art: NriArt, title: 'NRI home care', place: 'Buy, maintain and manage remotely', price: '', badge: { label: 'NRI Maintenance', icon: 'globe-2', tone: 'rgba(14, 165, 233, 0.9)' } },
 ];
 
 /** Rotating glass card with property artwork; pauses on hover or focus. */

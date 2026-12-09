@@ -1,0 +1,55 @@
+name: Dashboard E2E
+on:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  playwright:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+    env:
+      CI: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: BG-Dashboard-Frontend
+      # playwright.config.ts starts ../BG-Service/scripts/e2e-stack.mjs (in-memory MongoDB, Redis DB 13, seeded admin).
+      # BG_SERVICE_TOKEN: a read-only token for Marveltechapps/BuiltGlory-Service.
+      - uses: actions/checkout@v4
+        with:
+          repository: Marveltechapps/BuiltGlory-Service
+          token: ${{ secrets.BG_SERVICE_TOKEN }}
+          path: BG-Service
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: |
+            BG-Dashboard-Frontend/package-lock.json
+            BG-Service/package-lock.json
+      - name: redis-cli (the specs read log-mode OTPs from Redis)
+        run: sudo apt-get update && sudo apt-get install -y redis-tools
+      - run: npm ci
+        working-directory: BG-Service
+      - run: npm ci
+        working-directory: BG-Dashboard-Frontend
+      - run: npm run lint
+        working-directory: BG-Dashboard-Frontend
+      - run: npm run build
+        working-directory: BG-Dashboard-Frontend
+      - name: Google Chrome (projects use channel 'chrome')
+        run: npx playwright install --with-deps chrome
+        working-directory: BG-Dashboard-Frontend
+      - run: npx playwright test
+        working-directory: BG-Dashboard-Frontend
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: dashboard-playwright-report
+          path: |
+            BG-Dashboard-Frontend/playwright-report
+            BG-Dashboard-Frontend/test-results
+          retention-days: 7

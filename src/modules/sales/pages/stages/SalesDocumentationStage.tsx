@@ -151,7 +151,9 @@ export function SalesDocumentationStage({ deal, onStageChange }: SalesDocumentat
   const totalPaid = deal.totalPaid
   const balance = Math.max(0, agreed - totalPaid)
   const fullyPaid = balance <= 0
-  const requiredDocIds = parseRequiredDocIds(deal.documentation?.requiredDocIds)
+  const requiredDocIdsKey = JSON.stringify(parseRequiredDocIds(deal.documentation?.requiredDocIds))
+  // Stable identity: the checklist re-applies required flags whenever this array changes.
+  const requiredDocIds = useMemo(() => JSON.parse(requiredDocIdsKey) as string[], [requiredDocIdsKey])
 
   const [documents, setDocuments] = useState<LegalDocumentItem[]>(() =>
     parseDocumentItems(deal.documentation?.documents) ?? createInitialSalesDocuments(requiredDocIds),
@@ -378,21 +380,30 @@ export function SalesDocumentationStage({ deal, onStageChange }: SalesDocumentat
     setTimeout(() => setToast(null), 3000)
   }
 
-  const persistDocumentationPatch = async (patch: Record<string, unknown>) => {
+  // The documentation PATCH replaces the whole object, so patches issued in the same tick
+  // (e.g. requiredDocIds + documents from one toggle) must build on each other and be sent in order.
+  const pendingDocRef = useRef<Record<string, unknown> | null>(null)
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve())
+
+  const persistDocumentationPatch = (patch: Record<string, unknown>) => {
     const session = readAdminSession()
     if (!session?.accessToken) {
       showToastError('Admin session expired. Please sign in again.')
-      return
+      return Promise.resolve()
     }
-    try {
-      const saved = await updateAdminSalesDealDocumentation(session.accessToken, deal.id, {
-        ...deal.documentation,
-        ...patch,
-      })
-      onStageChange(saved.stage, { documentation: saved.documentation })
-    } catch (error) {
-      showToastError(error instanceof Error ? error.message : 'Could not save documentation update')
-    }
+    const merged = { ...(pendingDocRef.current ?? deal.documentation ?? {}), ...patch }
+    pendingDocRef.current = merged
+    saveQueueRef.current = saveQueueRef.current.then(async () => {
+      try {
+        const saved = await updateAdminSalesDealDocumentation(session.accessToken, deal.id, merged)
+        if (pendingDocRef.current === merged) pendingDocRef.current = null
+        onStageChange(saved.stage, { documentation: saved.documentation })
+      } catch (error) {
+        if (pendingDocRef.current === merged) pendingDocRef.current = null
+        showToastError(error instanceof Error ? error.message : 'Could not save documentation update')
+      }
+    })
+    return saveQueueRef.current
   }
 
   const setPersistedDocuments: Dispatch<SetStateAction<LegalDocumentItem[]>> = (updater) => {
