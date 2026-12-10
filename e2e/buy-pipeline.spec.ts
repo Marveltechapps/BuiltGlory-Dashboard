@@ -120,7 +120,8 @@ test.describe.serial('Buy → Sales pipeline (dashboard UI)', () => {
     const confirm = page.getByRole('button', { name: 'Confirm Visit' });
     await expect(confirm).toBeDisabled();
     await page.locator('input[type="date"]').first().fill(today());
-    await page.locator('input[type="time"]').first().fill('10:30');
+    // Already past, so Site Visits can mark it completed right away.
+    await page.locator('input[type="time"]').first().fill('00:05');
     await confirm.click();
     await expectStage(page, dealId, 'site_visits', 'Site Visits');
   });
@@ -128,9 +129,9 @@ test.describe.serial('Buy → Sales pipeline (dashboard UI)', () => {
   test('site_visits → negotiation after the visit and feedback', async ({ page }) => {
     await page.goto(`/admin/sales/${dealId}`);
     await expect(page.getByText('Complete visit and save feedback first')).toBeVisible();
-    await page.locator('input[type="date"]').first().fill(today());
-    await page.locator('input[type="time"]').first().fill('00:05');
-    await page.getByRole('button', { name: 'Schedule Visit', exact: true }).click();
+    // The visit confirmed on Active Leads carries over; it is not re-entered here.
+    await expect(page.getByRole('button', { name: 'Mark Completed' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Schedule Visit', exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: 'Mark Completed' }).click();
     const save = page.getByRole('button', { name: 'Save Feedback' });
     await expect(save).toBeDisabled();

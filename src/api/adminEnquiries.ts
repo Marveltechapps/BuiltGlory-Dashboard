@@ -983,6 +983,47 @@ export async function getAdminVisit(accessToken: string, visitId: string) {
   return mapVisit(data ?? {})
 }
 
+export type CreateAdminVisitInput = {
+  buyerId: string
+  propertyId: string
+  enquiryId?: string
+  visitDate: string
+  visitTime: string
+  visitType: VisitType
+  meetingLink?: string
+  assignedAdmin?: string
+}
+
+/** Times the customer apps book ("2:00 PM"); the dashboard time picker gives "14:00". */
+export function toVisitSlot(time: string): string {
+  const match = time.trim().match(/^(\d{1,2}):(\d{2})$/)
+  if (!match) return time.trim()
+  const hours = Number(match[1])
+  const suffix = hours >= 12 ? 'PM' : 'AM'
+  return `${hours % 12 || 12}:${match[2]} ${suffix}`
+}
+
+export function fromVisitSlot(slot: string): string {
+  const match = slot.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i)
+  if (!match) return slot.trim()
+  let hours = Number(match[1]) % 12
+  if (match[3]!.toUpperCase() === 'PM') hours += 12
+  return `${String(hours).padStart(2, '0')}:${match[2]}`
+}
+
+export async function createAdminVisit(accessToken: string, body: CreateAdminVisitInput) {
+  const data = await adminApiRequest<RawEntity>('/admin/visits', {
+    method: 'POST',
+    accessToken,
+    body: {
+      ...body,
+      visitTime: toVisitSlot(body.visitTime),
+      ...(body.visitType === 'virtual' && body.meetingLink ? { meetingLink: body.meetingLink } : { meetingLink: undefined }),
+    },
+  })
+  return mapVisit(data ?? {})
+}
+
 export async function updateAdminVisitStatus(
   accessToken: string,
   visitId: string,

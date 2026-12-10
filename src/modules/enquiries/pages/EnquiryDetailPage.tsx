@@ -149,6 +149,8 @@ function buildScheduleVisitUrl(enquiry: BuyEnquiry): string {
   params.set('buyerName', enquiry.buyerName)
   if (enquiry.phone.trim()) params.set('phone', enquiry.phone)
   params.set('propertyId', enquiry.propertyId)
+  params.set('propertyTitle', enquiry.propertyTitle)
+  params.set('enquiryId', enquiry.id)
   if (enquiry.preferredVisitDate) params.set('date', enquiry.preferredVisitDate)
   if (enquiry.preferredVisitTimeSlot) params.set('time', enquiry.preferredVisitTimeSlot)
   return `/admin/enquiries/visits?${params.toString()}`

@@ -1,9 +1,18 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ExternalLink, FileText, MapPin, Phone, X } from 'lucide-react'
 import { Badge } from '@/components/base/badge'
 import { Button } from '@/components/base/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/base/card'
-import { readAdminSession } from '@/api/admin'
+import { formatAdminApiError, readAdminSession } from '@/api/admin'
+import {
+  createAdminVisit,
+  fromVisitSlot,
+  getVisitMeetingLink,
+  listAdminVisits,
+  toVisitSlot,
+  updateAdminVisitStatus,
+  type Visit as AdminVisit,
+} from '@/api/adminEnquiries'
 import { getDashboardOptions } from '@/api/adminAppConfig'
 import { createWorkflowLog, listWorkflowLogs, type WorkflowLog } from '@/api/adminWorkflow'
 import { type SalesDeal, type SalesStage } from '@/api/adminSales'
@@ -23,11 +32,12 @@ export interface SiteVisitsStageProps {
 }
 
 type VisitType = 'physical' | 'virtual'
-type VisitStatus = 'scheduled' | 'confirmed' | 'completed' | 'cancelled' | 'missed'
+type VisitStatus = 'scheduled' | 'confirmed' | 'completed' | 'cancelled' | 'missed' | 'rescheduled'
 type BuyerInterest = 'very_interested' | 'interested' | 'needs_time' | 'not_interested'
 type NextActionChoice = 'negotiation' | 'another_visit' | 'follow_up' | 'lost'
 
 interface ScheduledVisit {
+  id: string
   date: string
   time: string
   type: VisitType
@@ -108,11 +118,26 @@ const STATUS_STYLES: Record<VisitStatus, string> = {
   completed: 'bg-green-100 text-green-800',
   cancelled: 'bg-muted text-muted-foreground',
   missed: 'bg-red-100 text-red-700',
+  rescheduled: 'bg-blue-100 text-blue-700',
+}
+
+const NEXT_ACTION_TO_API = {
+  negotiation: 'move_to_negotiation',
+  another_visit: 'schedule_another_visit',
+  follow_up: 'follow_up',
+  lost: 'mark_lost',
+} as const satisfies Record<NextActionChoice, string>
+
+const NEXT_ACTION_FROM_API: Record<string, NextActionChoice> = {
+  move_to_negotiation: 'negotiation',
+  schedule_another_visit: 'another_visit',
+  follow_up: 'follow_up',
+  mark_lost: 'lost',
 }
 
 const SITE_VISIT_CALL_SUMMARY_PREFIX = 'Sales site visit call'
 const SITE_VISIT_NOTE_SUMMARY = 'Sales site visit note'
-const SITE_VISIT_STATE_SUMMARY = 'Sales site visit workflow state'
+export const SITE_VISIT_STATE_SUMMARY = 'Sales site visit workflow state'
 
 function toDatetimeLocal(date = new Date()) {
   const d = new Date(date)
@@ -159,33 +184,44 @@ function isOverdue(visit: ScheduledVisit) {
   return visitDateTime(visit.date, visit.time) < new Date()
 }
 
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- signature kept for callers
-function initialVisitFromDeal(_deal: SalesDeal): ScheduledVisit | null {
-  return null
+function toScheduledVisit(raw: AdminVisit, deal: SalesDeal): ScheduledVisit {
+  return {
+    id: raw.id,
+    date: raw.visitDate,
+    time: fromVisitSlot(raw.visitTime),
+    type: raw.visitType,
+    meetingLink: getVisitMeetingLink(raw) ?? '',
+    assignee: deal.assignedTo,
+    notes: [...raw.notes.map((note) => note.text), raw.cancelReason].filter(Boolean).join('\n'),
+    address: deal.propertyLocation,
+    status: raw.status,
+    rescheduleCount: raw.rescheduleCount,
+  }
+}
+
+function feedbackOf(raw: AdminVisit): VisitFeedback | null {
+  if (!raw.feedback) return null
+  return {
+    interest: raw.feedback.buyerInterest,
+    notes: raw.feedback.notes,
+    nextAction: NEXT_ACTION_FROM_API[raw.feedback.nextAction] ?? 'follow_up',
+  }
 }
 
 function parseSiteVisitState(logs: WorkflowLog[]): {
-  visit: ScheduledVisit | null
   checklist: Record<string, boolean>
-  feedback: VisitFeedback | null
 } | null {
   const stateLog = logs
     .filter((log) => log.summary === SITE_VISIT_STATE_SUMMARY)
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0]
   if (!stateLog?.body) return null
   try {
-    const parsed = JSON.parse(stateLog.body) as {
-      visit?: ScheduledVisit | null
-      checklist?: Record<string, boolean>
-      feedback?: VisitFeedback | null
-    }
+    const parsed = JSON.parse(stateLog.body) as { checklist?: Record<string, boolean> }
     return {
-      visit: parsed.visit ?? null,
       checklist: {
         ...Object.fromEntries(PRE_VISIT_ITEMS.map((item) => [item, false])),
         ...(parsed.checklist ?? {}),
       },
-      feedback: parsed.feedback ?? null,
     }
   } catch {
     return null
@@ -211,7 +247,10 @@ function nextActionLabel(action: NextActionChoice) {
 
 export function SiteVisitsStage({ deal, onStageChange }: SiteVisitsStageProps) {
 
-  const [visit, setVisit] = useState<ScheduledVisit | null>(() => initialVisitFromDeal(deal))
+  const [visit, setVisit] = useState<ScheduledVisit | null>(null)
+  const [visitError, setVisitError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [completing, setCompleting] = useState(false)
   const assigneeOptions = useMemo(
     () => [deal.assignedTo].filter((name) => name && name !== 'Unassigned'),
     [deal.assignedTo],
@@ -223,7 +262,6 @@ export function SiteVisitsStage({ deal, onStageChange }: SiteVisitsStageProps) {
   const [meetingLink, setMeetingLink] = useState('')
   const [visitAssignee, setVisitAssignee] = useState(deal.assignedTo)
   const [visitNotes, setVisitNotes] = useState('')
-  const [visitAddress, setVisitAddress] = useState(deal.propertyLocation)
 
   const [checklist, setChecklist] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(PRE_VISIT_ITEMS.map((item) => [item, false])),
@@ -266,9 +304,55 @@ export function SiteVisitsStage({ deal, onStageChange }: SiteVisitsStageProps) {
   const virtualNoLink = visit?.type === 'virtual' && !visit.meetingLink.trim()
 
   const canSchedule =
-    visitDate && visitTime && visitAssignee && (visitType === 'physical' || meetingLink.trim())
+    !saving &&
+    deal.buyerUserId &&
+    deal.propertyId &&
+    visitDate &&
+    visitTime &&
+    visitAssignee &&
+    (visitType === 'physical' || meetingLink.trim())
 
-  const canReschedule = rescheduleDate && rescheduleTime && rescheduleReason
+  const canReschedule = !saving && rescheduleDate && rescheduleTime && rescheduleReason
+
+  const applyVisit = useCallback((raw: AdminVisit | null) => {
+    setVisit(raw ? toScheduledVisit(raw, deal) : null)
+    setFeedback(raw ? feedbackOf(raw) : null)
+  }, [deal])
+
+  const loadVisit = useCallback(async () => {
+    const session = readAdminSession()
+    if (!session?.accessToken || !deal.buyerUserId || !deal.propertyId) return
+    try {
+      const result = await listAdminVisits(session.accessToken, {
+        buyerId: deal.buyerUserId,
+        propertyId: deal.propertyId,
+        limit: 20,
+      })
+      applyVisit(result.data[0] ?? null)
+    } catch (error) {
+      setVisitError(formatAdminApiError(error, 'Unable to load the visit.'))
+    }
+  }, [deal.buyerUserId, deal.propertyId, applyVisit])
+
+  const runVisitAction = async (action: (accessToken: string) => Promise<AdminVisit>) => {
+    const session = readAdminSession()
+    if (!session?.accessToken) {
+      setVisitError('Your admin session has expired. Please log in again.')
+      return null
+    }
+    setSaving(true)
+    setVisitError(null)
+    try {
+      const saved = await action(session.accessToken)
+      applyVisit(saved)
+      return saved
+    } catch (error) {
+      setVisitError(formatAdminApiError(error, 'Unable to update the visit.'))
+      return null
+    } finally {
+      setSaving(false)
+    }
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -299,35 +383,25 @@ export function SiteVisitsStage({ deal, onStageChange }: SiteVisitsStageProps) {
       setCallLogs(calls.map((log) => workflowLogToStageCall(log, CALL_OUTCOMES[0])))
       setInternalNotes(notes.map(workflowLogToStageNote))
       const savedState = parseSiteVisitState(stateResult.data)
-      if (savedState) {
-        setVisit(savedState.visit)
-        setChecklist(savedState.checklist)
-        setFeedback(savedState.feedback)
-      }
+      if (savedState) setChecklist(savedState.checklist)
     })
     return () => {
       cancelled = true
     }
   }, [deal.id])
 
-  const persistSiteVisitState = async (
-    next: Partial<{
-      visit: ScheduledVisit | null
-      checklist: Record<string, boolean>
-      feedback: VisitFeedback | null
-    }>,
-  ) => {
+  useEffect(() => {
+    void loadVisit()
+  }, [loadVisit])
+
+  const persistChecklist = async (nextChecklist: Record<string, boolean>) => {
     const session = readAdminSession()
     if (!session?.accessToken) return
     await createWorkflowLog(session.accessToken, 'sales-deal', deal.id, {
       channel: 'note',
       direction: 'internal',
       summary: SITE_VISIT_STATE_SUMMARY,
-      body: JSON.stringify({
-        visit: next.visit !== undefined ? next.visit : visit,
-        checklist: next.checklist ?? checklist,
-        feedback: next.feedback !== undefined ? next.feedback : feedback,
-      }),
+      body: JSON.stringify({ checklist: nextChecklist }),
     })
   }
 
@@ -339,21 +413,25 @@ export function SiteVisitsStage({ deal, onStageChange }: SiteVisitsStageProps) {
     [visit?.address, deal.propertyLocation],
   )
 
-  const scheduleVisit = () => {
+  const scheduleVisit = async () => {
     if (!canSchedule) return
-    const nextVisit = {
-      date: visitDate,
-      time: visitTime,
-      type: visitType,
-      meetingLink: visitType === 'virtual' ? meetingLink.trim() : '',
-      assignee: visitAssignee,
-      notes: visitNotes.trim(),
-      address: visitType === 'physical' ? visitAddress : deal.propertyLocation,
-      status: 'scheduled',
-      rescheduleCount: visit?.rescheduleCount ?? 0,
-    } satisfies ScheduledVisit
-    setVisit(nextVisit)
-    void persistSiteVisitState({ visit: nextVisit }).catch(() => undefined)
+    const notes = visitNotes.trim()
+    const saved = await runVisitAction(async (accessToken) => {
+      const created = await createAdminVisit(accessToken, {
+        buyerId: deal.buyerUserId,
+        propertyId: deal.propertyId,
+        enquiryId: deal.sourceEnquiryId ?? undefined,
+        visitDate,
+        visitTime,
+        visitType,
+        meetingLink: meetingLink.trim(),
+        assignedAdmin: deal.assignedToId ?? undefined,
+      })
+      return notes
+        ? updateAdminVisitStatus(accessToken, created.id, { status: created.status, note: { text: notes } })
+        : created
+    })
+    if (!saved) return
     setVisitDate('')
     setVisitTime('')
     setVisitNotes('')
@@ -363,45 +441,45 @@ export function SiteVisitsStage({ deal, onStageChange }: SiteVisitsStageProps) {
   const resetVisitForReschedule = () => {
     setVisit(null)
     setFeedback(null)
-    void persistSiteVisitState({ visit: null, feedback: null }).catch(() => undefined)
     setEditingFeedback(false)
     setVisitDate('')
     setVisitTime('')
     setMeetingLink('')
     setVisitAssignee(deal.assignedTo)
-    setVisitAddress(deal.propertyLocation)
   }
 
-  const applyReschedule = () => {
+  const applyReschedule = async () => {
     if (!canReschedule || !visit) return
-    const count = visit.rescheduleCount + 1
-    const nextVisit = {
-      ...visit,
-      date: rescheduleDate,
-      time: rescheduleTime,
-      status: visit.status === 'cancelled' ? 'scheduled' : 'scheduled',
-      rescheduleCount: count,
-      notes: visit.notes
-        ? `${visit.notes}\nRescheduled: ${rescheduleReason}`
-        : `Rescheduled: ${rescheduleReason}`,
-    } satisfies ScheduledVisit
-    setVisit(nextVisit)
-    void persistSiteVisitState({ visit: nextVisit }).catch(() => undefined)
+    const saved = await runVisitAction((accessToken) =>
+      updateAdminVisitStatus(accessToken, visit.id, {
+        status: 'rescheduled',
+        visitDate: rescheduleDate,
+        visitTime: toVisitSlot(rescheduleTime),
+        reason: rescheduleReason,
+      }),
+    )
+    if (!saved) return
     setShowRescheduleForm(false)
     setRescheduleDate('')
     setRescheduleTime('')
     setRescheduleReason('')
   }
 
-  const saveFeedback = () => {
-    if (!interest || !feedbackNotes.trim()) return
-    const nextFeedback = {
-      interest,
-      notes: feedbackNotes.trim(),
-      nextAction,
-    }
-    setFeedback(nextFeedback)
-    void persistSiteVisitState({ feedback: nextFeedback }).catch(() => undefined)
+  const updateVisitStatus = (status: 'missed' | 'cancelled', reason: string) => {
+    if (!visit) return Promise.resolve(null)
+    return runVisitAction((accessToken) => updateAdminVisitStatus(accessToken, visit.id, { status, reason }))
+  }
+
+  const saveFeedback = async () => {
+    if (!interest || !feedbackNotes.trim() || !visit) return
+    const saved = await runVisitAction((accessToken) =>
+      updateAdminVisitStatus(accessToken, visit.id, {
+        status: 'completed',
+        feedback: { buyerInterest: interest, notes: feedbackNotes.trim(), nextAction: NEXT_ACTION_TO_API[nextAction] },
+      }),
+    )
+    if (!saved) return
+    setCompleting(false)
     setEditingFeedback(false)
     if (nextAction === 'another_visit') {
       setShowAnotherVisitForm(true)
@@ -507,12 +585,8 @@ export function SiteVisitsStage({ deal, onStageChange }: SiteVisitsStageProps) {
         </div>
       ) : (
         <div>
-          <label className="text-sm font-medium">Property address</label>
-          <input
-            value={visitAddress}
-            onChange={(e) => setVisitAddress(e.target.value)}
-            className="mt-1 h-9 w-full rounded-md border border-border bg-input px-3 text-sm"
-          />
+          <p className="text-sm font-medium">Property address</p>
+          <p className="mt-1 text-sm text-muted-foreground">{deal.propertyLocation}</p>
         </div>
       )}
       <div>
@@ -536,8 +610,11 @@ export function SiteVisitsStage({ deal, onStageChange }: SiteVisitsStageProps) {
         placeholder="Notes (optional)"
         className="w-full rounded-md border border-border bg-input px-3 py-2 text-sm"
       />
+      {(!deal.buyerUserId || !deal.propertyId) && (
+        <p className="text-sm text-orange-700">This deal has no linked buyer or property, so a visit cannot be booked.</p>
+      )}
       <Button type="button" disabled={!canSchedule} onClick={onSubmit}>
-        {submitLabel}
+        {saving ? 'Saving…' : submitLabel}
       </Button>
     </div>
   )
@@ -549,8 +626,13 @@ export function SiteVisitsStage({ deal, onStageChange }: SiteVisitsStageProps) {
           <CardTitle>Scheduled Visit</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
+          {visitError && (
+            <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+              {visitError}
+            </p>
+          )}
           {!visit || visitCancelled ? (
-            renderScheduleForm(scheduleVisit, visitCancelled ? 'Reschedule Visit' : 'Schedule Visit')
+            renderScheduleForm(() => void scheduleVisit(), visitCancelled ? 'Reschedule Visit' : 'Schedule Visit')
           ) : (
             <>
               <div className="rounded-lg border border-border bg-muted/30 p-4">
@@ -644,26 +726,15 @@ export function SiteVisitsStage({ deal, onStageChange }: SiteVisitsStageProps) {
                 <div className="rounded-lg border border-orange-200 bg-orange-50 px-4 py-3 text-sm">
                   <p className="font-medium text-orange-800">⚠️ Visit time has passed</p>
                   <div className="mt-2 flex flex-wrap gap-2">
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={() => {
-                        const nextVisit = { ...visit, status: 'completed' as VisitStatus }
-                        setVisit(nextVisit)
-                        void persistSiteVisitState({ visit: nextVisit }).catch(() => undefined)
-                      }}
-                    >
+                    <Button type="button" size="sm" disabled={saving} onClick={() => setCompleting(true)}>
                       Mark Completed
                     </Button>
                     <Button
                       type="button"
                       size="sm"
                       variant="outline"
-                      onClick={() => {
-                        const nextVisit = { ...visit, status: 'missed' as VisitStatus }
-                        setVisit(nextVisit)
-                        void persistSiteVisitState({ visit: nextVisit }).catch(() => undefined)
-                      }}
+                      disabled={saving}
+                      onClick={() => void updateVisitStatus('missed', 'Marked missed from sales pipeline.')}
                     >
                       Mark Missed
                     </Button>
@@ -700,7 +771,7 @@ export function SiteVisitsStage({ deal, onStageChange }: SiteVisitsStageProps) {
                       onChange={(e) => {
                         const nextChecklist = { ...checklist, [item]: e.target.checked }
                         setChecklist(nextChecklist)
-                        void persistSiteVisitState({ checklist: nextChecklist }).catch(() => undefined)
+                        void persistChecklist(nextChecklist).catch(() => undefined)
                       }}
                       className="size-4 rounded border-border"
                     />
@@ -732,7 +803,7 @@ export function SiteVisitsStage({ deal, onStageChange }: SiteVisitsStageProps) {
           )}
         </CardHeader>
         <CardContent>
-          {!visitCompleted ? (
+          {!visitCompleted && !completing ? (
             <p className="py-4 text-center text-sm text-muted-foreground">
               Complete visit to add feedback
             </p>
@@ -808,10 +879,10 @@ export function SiteVisitsStage({ deal, onStageChange }: SiteVisitsStageProps) {
               </div>
               <Button
                 type="button"
-                disabled={!interest || !feedbackNotes.trim()}
-                onClick={saveFeedback}
+                disabled={saving || !interest || !feedbackNotes.trim()}
+                onClick={() => void saveFeedback()}
               >
-                Save Feedback
+                {visitCompleted ? 'Save Feedback' : 'Complete Visit & Save Feedback'}
               </Button>
             </div>
           )}
@@ -1003,7 +1074,7 @@ export function SiteVisitsStage({ deal, onStageChange }: SiteVisitsStageProps) {
               {feedback.nextAction === 'another_visit' && showAnotherVisitForm && (
                 <div className="rounded-lg border border-border p-3">
                   <p className="mb-2 text-sm font-medium">Schedule another visit</p>
-                  {renderScheduleForm(scheduleVisit, 'Schedule Visit')}
+                  {renderScheduleForm(() => void scheduleVisit(), 'Schedule Visit')}
                 </div>
               )}
             </>
@@ -1037,7 +1108,7 @@ export function SiteVisitsStage({ deal, onStageChange }: SiteVisitsStageProps) {
                 ))}
               </select>
               <div className="flex gap-2">
-                <Button type="button" size="sm" disabled={!canReschedule} onClick={applyReschedule}>
+                <Button type="button" size="sm" disabled={!canReschedule} onClick={() => void applyReschedule()}>
                   Confirm
                 </Button>
                 <Button
@@ -1074,15 +1145,13 @@ export function SiteVisitsStage({ deal, onStageChange }: SiteVisitsStageProps) {
                   type="button"
                   size="sm"
                   variant="destructive"
-                  disabled={!cancelReason.trim()}
+                  disabled={saving || !cancelReason.trim()}
                   onClick={() => {
-                    if (visit) {
-                      const nextVisit = { ...visit, status: 'cancelled' as VisitStatus, notes: cancelReason.trim() }
-                      setVisit(nextVisit)
-                      void persistSiteVisitState({ visit: nextVisit }).catch(() => undefined)
-                    }
-                    setShowCancelConfirm(false)
-                    setCancelReason('')
+                    void updateVisitStatus('cancelled', cancelReason.trim()).then((saved) => {
+                      if (!saved) return
+                      setShowCancelConfirm(false)
+                      setCancelReason('')
+                    })
                   }}
                 >
                   Confirm Cancel
@@ -1099,7 +1168,7 @@ export function SiteVisitsStage({ deal, onStageChange }: SiteVisitsStageProps) {
             </div>
           ) : (
             visit &&
-            (visit.status === 'scheduled' || visit.status === 'confirmed') && (
+            (visit.status === 'scheduled' || visit.status === 'confirmed' || visit.status === 'rescheduled') && (
               <Button
                 type="button"
                 variant="outline"

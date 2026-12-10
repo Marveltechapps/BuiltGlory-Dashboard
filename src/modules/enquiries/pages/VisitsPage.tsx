@@ -22,6 +22,7 @@ import { Button } from '@/components/base/button'
 import { Card, CardContent } from '@/components/base/card'
 import {
   canRescheduleVisit,
+  createAdminVisit,
   findVisitConflicts,
   formatDateKey,
   getWeekStart,
@@ -52,6 +53,37 @@ const TYPE_FILTERS: { key: TypeFilter; label: string }[] = [
 ]
 
 const VIEW_STORAGE_KEY = 'builtglory-visits-view'
+
+interface VisitBooking {
+  buyerId: string
+  buyerName: string
+  propertyId: string
+  propertyTitle: string
+  enquiryId: string
+  date: string
+  time: string
+  type: VisitType
+  meetingLink: string
+}
+
+/** "Schedule Visit" on an enquiry opens this page with `?prefill=1&buyerId=…&propertyId=…`. */
+function bookingFromParams(params: URLSearchParams): VisitBooking | null {
+  const buyerId = params.get('buyerId')
+  const propertyId = params.get('propertyId')
+  if (params.get('prefill') !== '1' || !buyerId || !propertyId) return null
+  const date = (params.get('date') ?? '').slice(0, 10)
+  return {
+    buyerId,
+    buyerName: params.get('buyerName') ?? 'Buyer',
+    propertyId,
+    propertyTitle: params.get('propertyTitle') ?? 'Property',
+    enquiryId: params.get('enquiryId') ?? '',
+    date: date >= VISITS_TODAY ? date : '',
+    time: params.get('time') ?? '10:00 AM',
+    type: 'physical',
+    meetingLink: '',
+  }
+}
 
 const STATUS_FILTERS: { key: StatusFilter; label: string }[] = [
   { key: 'all', label: 'All' },
@@ -506,9 +538,12 @@ function WeekCalendar({
 
 export function VisitsPage() {
   const navigate = useNavigate()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const userFilter = searchParams.get('user')
   const tomorrow = getTomorrow(VISITS_TODAY)
+  const [booking, setBooking] = useState<VisitBooking | null>(() => bookingFromParams(searchParams))
+  const [bookingError, setBookingError] = useState<string | null>(null)
+  const [bookingSaving, setBookingSaving] = useState(false)
 
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -712,6 +747,41 @@ export function VisitsPage() {
       setToast(formatAdminApiError(error, 'Unable to reschedule visit'))
     }
   }, [rescheduleVisit, rescheduleDate, rescheduleTime, rescheduleReason, loadVisits])
+
+  const closeBooking = useCallback(() => {
+    setBooking(null)
+    setBookingError(null)
+    setSearchParams(userFilter ? { user: userFilter } : {}, { replace: true })
+  }, [setSearchParams, userFilter])
+
+  const submitBooking = useCallback(async () => {
+    if (!booking) return
+    const session = readAdminSession()
+    if (!session?.accessToken) {
+      setBookingError('Your admin session has expired. Please log in again.')
+      return
+    }
+    setBookingSaving(true)
+    setBookingError(null)
+    try {
+      await createAdminVisit(session.accessToken, {
+        buyerId: booking.buyerId,
+        propertyId: booking.propertyId,
+        enquiryId: booking.enquiryId || undefined,
+        visitDate: booking.date,
+        visitTime: booking.time,
+        visitType: booking.type,
+        meetingLink: booking.meetingLink.trim(),
+      })
+      closeBooking()
+      await loadVisits()
+      setToast('Visit scheduled')
+    } catch (error) {
+      setBookingError(formatAdminApiError(error, 'Unable to schedule visit'))
+    } finally {
+      setBookingSaving(false)
+    }
+  }, [booking, closeBooking, loadVisits])
 
   const handleMarkMissed = useCallback(async (visit: Visit) => {
     const session = readAdminSession()
@@ -1050,6 +1120,64 @@ export function VisitsPage() {
             </Button>
             <Button className="flex-1" disabled={!rescheduleDate} onClick={() => void submitReschedule()}>
               Reschedule
+            </Button>
+          </div>
+        </ModalShell>
+      )}
+
+      {booking && (
+        <ModalShell onClose={closeBooking}>
+          <h3 className="text-lg font-semibold">Schedule visit</h3>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {booking.buyerName} — {booking.propertyTitle}
+          </p>
+          <input
+            type="date"
+            value={booking.date}
+            min={VISITS_TODAY}
+            onChange={(e) => setBooking({ ...booking, date: e.target.value })}
+            className="mt-3 h-9 w-full rounded-md border border-border bg-input px-3 text-sm"
+          />
+          <input
+            type="text"
+            value={booking.time}
+            onChange={(e) => setBooking({ ...booking, time: e.target.value })}
+            placeholder="10:00 AM"
+            className="mt-2 h-9 w-full rounded-md border border-border bg-input px-3 text-sm"
+          />
+          <div className="mt-2 flex gap-2">
+            {(['physical', 'virtual'] as const).map((type) => (
+              <Button
+                key={type}
+                type="button"
+                size="sm"
+                variant={booking.type === type ? 'default' : 'outline'}
+                className="capitalize"
+                onClick={() => setBooking({ ...booking, type })}
+              >
+                {type}
+              </Button>
+            ))}
+          </div>
+          {booking.type === 'virtual' && (
+            <input
+              value={booking.meetingLink}
+              onChange={(e) => setBooking({ ...booking, meetingLink: e.target.value })}
+              placeholder="Meeting link (https://...)"
+              className="mt-2 h-9 w-full rounded-md border border-border bg-input px-3 text-sm"
+            />
+          )}
+          {bookingError && <p role="alert" className="mt-2 text-sm text-red-600">{bookingError}</p>}
+          <div className="mt-4 flex gap-2">
+            <Button variant="outline" className="flex-1" onClick={closeBooking}>
+              Cancel
+            </Button>
+            <Button
+              className="flex-1"
+              disabled={bookingSaving || !booking.date || !booking.time.trim()}
+              onClick={() => void submitBooking()}
+            >
+              {bookingSaving ? 'Scheduling…' : 'Schedule'}
             </Button>
           </div>
         </ModalShell>

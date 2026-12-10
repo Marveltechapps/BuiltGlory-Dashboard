@@ -9,7 +9,8 @@ import {
   type SalesDeal,
   type SalesStage,
 } from '@/api/adminSales'
-import { readAdminSession } from '@/api/admin'
+import { formatAdminApiError, readAdminSession } from '@/api/admin'
+import { createAdminVisit, updateAdminVisitStatus } from '@/api/adminEnquiries'
 import {
   createWorkflowLog,
   deleteWorkflowLog,
@@ -331,6 +332,33 @@ export function ActiveLeadsStage({ deal, onStageChange }: ActiveLeadsStageProps)
 
   const confirmVisit = async () => {
     if (!canConfirmVisit) return
+    const session = readAdminSession()
+    if (!session?.accessToken) {
+      window.alert('Admin session expired. Please sign in again.')
+      return
+    }
+    if (!deal.buyerUserId || !deal.propertyId) {
+      window.alert('This deal has no linked buyer or property, so a visit cannot be booked.')
+      return
+    }
+    try {
+      const created = await createAdminVisit(session.accessToken, {
+        buyerId: deal.buyerUserId,
+        propertyId: deal.propertyId,
+        enquiryId: deal.sourceEnquiryId ?? undefined,
+        visitDate,
+        visitTime,
+        visitType,
+        meetingLink: meetingLink.trim(),
+        assignedAdmin: deal.assignedToId ?? undefined,
+      })
+      if (visitNotes.trim()) {
+        await updateAdminVisitStatus(session.accessToken, created.id, { status: created.status, note: { text: visitNotes.trim() } })
+      }
+    } catch (error) {
+      window.alert(formatAdminApiError(error, 'Could not save the visit'))
+      return
+    }
     await onStageChange('site_visits')
   }
 

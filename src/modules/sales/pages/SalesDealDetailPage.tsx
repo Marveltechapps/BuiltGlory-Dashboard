@@ -1037,12 +1037,12 @@ export function SalesDealDetailPage() {
           {deal.stage === 'active_leads' ? (
             <ActiveLeadsStage
               deal={deal}
-              onStageChange={(newStage) => updateDeal({ stage: newStage })}
+              onStageChange={(newStage, patch) => updateDeal({ stage: newStage, ...patch })}
             />
           ) : deal.stage === 'site_visits' ? (
             <SiteVisitsStage
               deal={deal}
-              onStageChange={(newStage) => updateDeal({ stage: newStage })}
+              onStageChange={(newStage, patch) => updateDeal({ stage: newStage, ...patch })}
             />
           ) : deal.stage === 'negotiation' ? (
             <SalesNegotiationStage
