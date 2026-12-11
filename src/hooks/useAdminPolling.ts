@@ -76,6 +76,25 @@ export function useAdminPolling({
   }, [enabled, intervalMs, pause])
 }
 
+/**
+ * Next record after a background refresh, keeping the previous object for every top-level field whose content
+ * did not change. Stage forms re-seed from sub-objects (e.g. `deal.fullPayment`), so unchanged ones must keep
+ * their identity or an unrelated update would wipe what the admin is filling in.
+ */
+export function mergeRefreshedRecord<T extends object>(current: T | null, next: T): T {
+  if (!current) return next
+  if (JSON.stringify(current) === JSON.stringify(next)) return current
+  const merged = { ...next } as Record<string, unknown>
+  const previous = current as Record<string, unknown>
+  for (const key of Object.keys(merged)) {
+    const value = merged[key]
+    if (value !== null && typeof value === 'object' && JSON.stringify(value) === JSON.stringify(previous[key])) {
+      merged[key] = previous[key]
+    }
+  }
+  return merged as T
+}
+
 export function useFormEditingActive() {
   const editingRef = useRef(false)
 

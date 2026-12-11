@@ -5,11 +5,13 @@ import {
   type CallLog,
   type CallRecordingPayload,
 } from '@/components/admin/CallLogPanel'
-import { NegotiationChat } from '@/components/admin/NegotiationChat'
+import { NegotiationChat, type NegotiationOffer } from '@/components/admin/NegotiationChat'
 import { Button } from '@/components/base/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/base/card'
+import { readAdminSession } from '@/api/admin'
 import {
   formatPrice,
+  updateAdminSalesDealOffer,
   type SalesDeal,
   type SalesStage,
 } from '@/api/adminSales'
@@ -26,6 +28,8 @@ import { NOTIFICATION_TEMPLATES, sendPushNotification } from '@/lib/notification
 
 export interface SalesNegotiationStageProps {
   deal: SalesDeal
+  /** Bumped when the server reports a change to this deal (e.g. the buyer answered an offer). */
+  refreshKey?: number
   onStageChange: (stage: SalesStage, patch?: Partial<SalesDeal>) => void | boolean | Promise<void | boolean>
 }
 
@@ -126,8 +130,10 @@ function latestOfferBy(
     .sort((a, b) => new Date(b.offeredAt).getTime() - new Date(a.offeredAt).getTime())[0]
 }
 
-export function SalesNegotiationStage({ deal, onStageChange }: SalesNegotiationStageProps) {
+export function SalesNegotiationStage({ deal, refreshKey = 0, onStageChange }: SalesNegotiationStageProps) {
   const listed = deal.propertyPrice
+  const latestBuyerOffer = deal.buyerOffers[deal.buyerOffers.length - 1]
+  const [movingToToken, setMovingToToken] = useState(false)
 
   const [offers] = useState<Offer[]>(() => initialOffers(deal))
   const [, setShowOfferForm] = useState(false)
@@ -243,13 +249,7 @@ export function SalesNegotiationStage({ deal, onStageChange }: SalesNegotiationS
   const discountPct =
     Number.isFinite(agreedNum) && listed > 0 ? ((listed - agreedNum) / listed) * 100 : 0
 
-  const confirmDeal = async () => {
-    if (!Number.isFinite(agreedNum) || agreedNum <= 0) return
-    const ok = await onStageChange('token_payment', {
-      agreedPrice: agreedNum,
-      offeredPrice: agreedNum,
-    })
-    if (ok === false) return
+  const notifyDealConfirmed = () => {
     const buyerTemplate = NOTIFICATION_TEMPLATES.N05_DEAL_CONFIRMED_BUYER(
       deal.buyerName,
       deal.propertyTitle,
@@ -262,11 +262,54 @@ export function SalesNegotiationStage({ deal, onStageChange }: SalesNegotiationS
     })
   }
 
+  const moveAcceptedOfferToToken = async () => {
+    if (!latestBuyerOffer || latestBuyerOffer.status !== 'accepted' || movingToToken) return
+    setMovingToToken(true)
+    try {
+      const ok = await onStageChange('token_payment', { agreedPrice: latestBuyerOffer.amount })
+      if (ok !== false) notifyDealConfirmed()
+    } finally {
+      setMovingToToken(false)
+    }
+  }
+
+  const confirmDeal = async () => {
+    if (!Number.isFinite(agreedNum) || agreedNum <= 0) return
+    const ok = await onStageChange('token_payment', {
+      agreedPrice: agreedNum,
+      offeredPrice: agreedNum,
+    })
+    if (ok === false) return
+    notifyDealConfirmed()
+  }
+
   const confirmLost = async () => {
     if (!lostReason || !lostNotes.trim()) return
     await onStageChange('lost', {
       lostReason: `${lostReason}${lostNotes ? `: ${lostNotes}` : ''}`,
     })
+  }
+
+  const syncOfferToBuyer = async (offer: NegotiationOffer) => {
+    const session = readAdminSession()
+    if (!session?.accessToken) throw new Error('Admin session expired. Please sign in again.')
+    await updateAdminSalesDealOffer(session.accessToken, deal.id, {
+      offeredPrice: offer.amount,
+      offerId: offer.id,
+      ...(offer.message ? { message: offer.message } : {}),
+    })
+    await onStageChange(deal.stage, { offeredPrice: offer.amount })
+    void sendPushNotification(
+      deal.buyerName,
+      NOTIFICATION_TEMPLATES.N04_OFFER_SENT_BUYER(deal.buyerName, deal.propertyTitle, formatPrice(offer.amount)),
+      'N-04',
+      {
+        dedupeKey: `N-04:buyer:${deal.id}:${offer.id}`,
+        audience: 'buyer',
+        userId: deal.buyerUserId,
+        relatedTo: { type: 'sales-deal', id: deal.id },
+      },
+    )
   }
 
   const sendOfferToBuyer = () => {
@@ -340,7 +383,40 @@ export function SalesNegotiationStage({ deal, onStageChange }: SalesNegotiationS
         </div>
       )}
 
+      {latestBuyerOffer?.status === 'accepted' && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-900">
+          <span>
+            <span className="font-semibold">{deal.buyerName} accepted {formatPrice(latestBuyerOffer.amount)}</span>
+            {latestBuyerOffer.respondedAt ? ` on ${formatOfferDate(latestBuyerOffer.respondedAt)}` : ''} in the app.
+            The buyer can pay the token once you open Token Payment.
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            className="bg-green-600 hover:bg-green-700"
+            disabled={movingToToken}
+            onClick={() => void moveAcceptedOfferToToken()}
+          >
+            {movingToToken ? 'Moving…' : 'Move to Token Payment'}
+          </Button>
+        </div>
+      )}
+      {latestBuyerOffer?.status === 'rejected' && (
+        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
+          <span className="font-semibold">{deal.buyerName} rejected {formatPrice(latestBuyerOffer.amount)}</span>
+          {latestBuyerOffer.respondedAt ? ` on ${formatOfferDate(latestBuyerOffer.respondedAt)}` : ''}.
+          {latestBuyerOffer.responseNotes ? ` “${latestBuyerOffer.responseNotes}”` : ''} Send a revised offer or mark the deal lost.
+        </div>
+      )}
+      {latestBuyerOffer?.status === 'pending' && (
+        <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
+          Waiting for {deal.buyerName} to accept or reject {formatPrice(latestBuyerOffer.amount)} (sent{' '}
+          {formatOfferDate(latestBuyerOffer.createdAt)}).
+        </div>
+      )}
+
       <NegotiationChat
+        refreshKey={`${refreshKey}:${deal.lastActivityAt}`}
         entityType="deal"
         entityId={deal.id}
         entityTitle={deal.propertyTitle}
@@ -350,6 +426,7 @@ export function SalesNegotiationStage({ deal, onStageChange }: SalesNegotiationS
         otherPartyType="buyer"
         minimumTargetPrice={listed * 0.9}
         negotiationStartedAt={deal.lastActivityAt}
+        onSendOffer={syncOfferToBuyer}
         onOfferAccepted={(amount) => {
           void onStageChange('token_payment', {
             agreedPrice: amount,

@@ -76,6 +76,17 @@ export type SalesStage =
 
 export type DealPriority = 'normal' | 'high' | 'urgent'
 
+/** A price put to the buyer from the negotiation chat; the buyer accepts or rejects it in the app/web. */
+export interface SalesDealBuyerOffer {
+  offerId: string
+  amount: number
+  message: string
+  status: 'pending' | 'accepted' | 'rejected' | 'superseded'
+  createdAt: string
+  respondedAt: string | null
+  responseNotes: string | null
+}
+
 export interface SalesDeal {
   id: string
   referenceId: string
@@ -93,6 +104,7 @@ export interface SalesDeal {
   propertyPrice: number
   offeredPrice: number | null
   agreedPrice: number | null
+  buyerOffers: SalesDealBuyerOffer[]
   tokenAmount: number | null
   tokenPaid: boolean
   tokenPayment?: Record<string, unknown> | null
@@ -233,6 +245,27 @@ function mapPaymentType(value: unknown): SalesDeal['paymentType'] {
   return value === 'full' || value === 'stage' ? value : null
 }
 
+const BUYER_OFFER_STATUSES: SalesDealBuyerOffer['status'][] = ['pending', 'accepted', 'rejected', 'superseded']
+
+function mapBuyerOffers(value: unknown): SalesDealBuyerOffer[] {
+  if (!Array.isArray(value)) return []
+  return value.map(objectOf).flatMap((offer) => {
+    const offerId = stringOf(offer.offerId)
+    const amount = numberOf(offer.amount)
+    if (!offerId || amount <= 0) return []
+    const status = stringOf(offer.status, 'pending') as SalesDealBuyerOffer['status']
+    return [{
+      offerId,
+      amount,
+      message: stringOf(offer.message),
+      status: BUYER_OFFER_STATUSES.includes(status) ? status : 'pending',
+      createdAt: isoOf(offer.createdAt),
+      respondedAt: offer.respondedAt ? isoOf(offer.respondedAt) : null,
+      responseNotes: stringOf(offer.responseNotes) || null,
+    }]
+  })
+}
+
 function withQuery(path: string, params: Record<string, string | number | undefined> = {}) {
   const query = new URLSearchParams()
   for (const [key, value] of Object.entries(params)) {
@@ -277,6 +310,7 @@ export function mapSalesDeal(raw: RawEntity): SalesDeal {
     propertyPrice: numberOf(property.price ?? raw.propertyPrice),
     offeredPrice: nullableNumberOf(financials.offeredPrice ?? raw.offeredPrice),
     agreedPrice: nullableNumberOf(financials.agreedPrice ?? raw.agreedPrice),
+    buyerOffers: mapBuyerOffers(objectOf(raw.negotiation).offers),
     tokenAmount: nullableNumberOf(financials.tokenAmount ?? raw.tokenAmount),
     tokenPaid: booleanOf(financials.tokenPaid ?? raw.tokenPaid),
     tokenPayment: objectOf(financials.tokenPayment ?? raw.tokenPayment),
@@ -407,7 +441,7 @@ export async function updateAdminSalesDealStage(
 export async function updateAdminSalesDealOffer(
   accessToken: string,
   dealId: string,
-  body: { offeredPrice?: number | null; agreedPrice?: number | null },
+  body: { offeredPrice?: number | null; agreedPrice?: number | null; offerId?: string; message?: string },
 ) {
   const data = await adminApiRequest<RawEntity>(`/admin/sales/deals/${dealId}/offer`, {
     accessToken,

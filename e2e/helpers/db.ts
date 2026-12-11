@@ -24,6 +24,16 @@ export async function findById(collection: string, id: string) {
   return (await database()).collection(collection).findOne({ _id: new ObjectId(id) });
 }
 
+export async function findOne(collection: string, filter: Record<string, unknown>) {
+  return (await database()).collection(collection).findOne(filter, { sort: { _id: -1 } });
+}
+
+/** Seeds a record the current API can no longer create (e.g. data left by older app builds). */
+export async function insertOne(collection: string, doc: Record<string, unknown>) {
+  const { insertedId } = await (await database()).collection(collection).insertOne(doc);
+  return String(insertedId);
+}
+
 export async function count(collection: string, filter: Record<string, unknown>) {
   return (await database()).collection(collection).countDocuments(filter);
 }

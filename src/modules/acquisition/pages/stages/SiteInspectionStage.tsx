@@ -197,6 +197,9 @@ export function SiteInspectionStage({ acquisition, onStageChange }: SiteInspecti
 
   const repairRequired = structuralIssues || condition === 'poor'
 
+  const appliedReport = useRef<string | null>(null)
+  const appliedSpecs = useRef<string | null>(null)
+
   useEffect(() => {
     const inspection = objectOf(objectOf(acquisition.valuation).siteInspection)
     const savedSchedule = parseSchedule(inspection.schedule)
@@ -204,6 +207,15 @@ export function SiteInspectionStage({ acquisition, onStageChange }: SiteInspecti
     setSchedule(savedSchedule)
     setVisitMarkedComplete(Boolean(inspection.visitMarkedComplete || savedSchedule?.completed))
     setReportSaved(Boolean(inspection.reportSaved))
+    // A refresh for another change (schedule, visit completed, realtime) must not wipe a report being filled in.
+    const specsKey = JSON.stringify(inspection.verifiedSpecs ?? null)
+    if (appliedSpecs.current !== specsKey) {
+      appliedSpecs.current = specsKey
+      setVerifiedSpecs(objectOf(inspection.verifiedSpecs) as Record<string, boolean>)
+    }
+    const reportKey = JSON.stringify(report)
+    if (appliedReport.current === reportKey) return
+    appliedReport.current = reportKey
     const savedCondition = stringOf(report.condition)
     setCondition(
       savedCondition === 'excellent' || savedCondition === 'good' || savedCondition === 'fair' || savedCondition === 'poor'
@@ -220,7 +232,6 @@ export function SiteInspectionStage({ acquisition, onStageChange }: SiteInspecti
         ? savedRecommendation
         : null,
     )
-    setVerifiedSpecs(objectOf(inspection.verifiedSpecs) as Record<string, boolean>)
   }, [acquisition.valuation])
 
   const persistInspectionState = async (

@@ -130,10 +130,39 @@ function initialOffers(acquisition: Acquisition): Offer[] {
   return []
 }
 
+interface SellerDecision {
+  decision: 'accepted' | 'countered' | 'rejected'
+  amount: number | null
+  counterAmount: number | null
+  notes: string | null
+  decidedAt: string | null
+}
+
+function sellerDecisionOf(acquisition: Acquisition): SellerDecision | null {
+  const raw = acquisition.negotiation?.sellerDecision as Record<string, unknown> | null | undefined
+  const decision = raw?.decision
+  if (decision !== 'accepted' && decision !== 'countered' && decision !== 'rejected') return null
+  return {
+    decision,
+    amount: Number(raw?.amount) > 0 ? Number(raw?.amount) : null,
+    counterAmount: Number(raw?.counterAmount) > 0 ? Number(raw?.counterAmount) : null,
+    notes: typeof raw?.notes === 'string' && raw.notes ? raw.notes : null,
+    decidedAt: typeof raw?.decidedAt === 'string' ? raw.decidedAt : null,
+  }
+}
+
 export function NegotiationStage({ acquisition, onStageChange }: NegotiationStageProps) {
   const asking = acquisition.askingPrice
 
   const [offers, setOffers] = useState<Offer[]>(() => initialOffers(acquisition))
+  // The seller answers from the app, so the saved offers can change under this screen.
+  const savedOffersKey = `${JSON.stringify(acquisition.negotiation?.offers ?? null)}:${acquisition.builtgloryOffer ?? ''}`
+  const [syncedOffersKey, setSyncedOffersKey] = useState(savedOffersKey)
+  if (savedOffersKey !== syncedOffersKey) {
+    setSyncedOffersKey(savedOffersKey)
+    setOffers(initialOffers(acquisition))
+  }
+  const sellerDecision = sellerDecisionOf(acquisition)
   const [showOfferForm, setShowOfferForm] = useState(false)
   const [offerBy, setOfferBy] = useState<OfferedBy>('builtglory')
   const [offerAmount, setOfferAmount] = useState('')
@@ -406,6 +435,48 @@ export function NegotiationStage({ acquisition, onStageChange }: NegotiationStag
       {deadlineInfo?.passed && (
         <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">
           ⚠️ Deadline passed — close or extend negotiation
+        </div>
+      )}
+
+      {sellerDecision?.decision === 'accepted' && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-900">
+          <span>
+            <span className="font-semibold">
+              {acquisition.sellerName} accepted {sellerDecision.amount != null ? formatPrice(sellerDecision.amount) : 'the offer'}
+            </span>
+            {sellerDecision.decidedAt ? ` on ${formatOfferDate(sellerDecision.decidedAt)}` : ''} in the app. Confirm the deal to
+            move to Token to Seller.
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            className="bg-green-600 hover:bg-green-700"
+            onClick={() => {
+              openDealModal()
+              if (sellerDecision.amount != null) setAgreedPriceInput(String(sellerDecision.amount))
+            }}
+          >
+            Confirm deal
+          </Button>
+        </div>
+      )}
+      {sellerDecision?.decision === 'countered' && (
+        <div className="rounded-lg border border-orange-200 bg-orange-50 px-4 py-3 text-sm text-orange-900">
+          <span className="font-semibold">
+            {acquisition.sellerName} countered with {sellerDecision.counterAmount != null ? formatPrice(sellerDecision.counterAmount) : 'a new price'}
+          </span>
+          {sellerDecision.decidedAt ? ` on ${formatOfferDate(sellerDecision.decidedAt)}` : ''}.
+          {sellerDecision.notes ? ` “${sellerDecision.notes}”` : ''} Record a revised Builtglory offer or confirm the deal at the
+          counter price.
+        </div>
+      )}
+      {sellerDecision?.decision === 'rejected' && (
+        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
+          <span className="font-semibold">
+            {acquisition.sellerName} rejected {sellerDecision.amount != null ? formatPrice(sellerDecision.amount) : 'the offer'}
+          </span>
+          {sellerDecision.decidedAt ? ` on ${formatOfferDate(sellerDecision.decidedAt)}` : ''}.
+          {sellerDecision.notes ? ` “${sellerDecision.notes}”` : ''} Send a revised offer or close the negotiation.
         </div>
       )}
 

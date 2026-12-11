@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import { useAuthStore } from '../store/authStore';
 import type { Raw } from './raw';
@@ -64,6 +64,63 @@ export function useSupportRealtime(ticketId: string | undefined, onTicket: (tick
       if (ticketId) live.emit('support:leave', { ticketId });
     };
   }, [ticketId, token]);
+}
+
+export type RecordRef = { type: string; id: string | null | undefined };
+
+/**
+ * Calls `onChange` when the server reports a change to one of `refs` (payments, offers, stage moves,
+ * customer requests). Returns whether the socket is live so callers poll only while it is down.
+ */
+export function useRecordChanges(refs: RecordRef[], onChange: () => void): boolean {
+  const cb = useRef(onChange);
+  cb.current = onChange;
+  const token = useAuthStore((s) => s.session?.accessToken);
+  const key = refs
+    .filter((ref) => ref.id)
+    .map((ref) => `${ref.type}:${ref.id}`)
+    .sort()
+    .join('|');
+  const [connected, setConnected] = useState(false);
+
+  useEffect(() => {
+    const live = chatSocket();
+    if (!live || !key) {
+      setConnected(false);
+      return undefined;
+    }
+    const wanted = new Set(key.split('|'));
+    let timer: number | undefined;
+    let missedWhileDown = false;
+    const refresh = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => cb.current(), 250);
+    };
+    const onRecords = (payload: { refs?: Array<{ type?: string; id?: string }> }) => {
+      if ((payload?.refs ?? []).some((ref) => wanted.has(`${ref.type}:${ref.id}`))) refresh();
+    };
+    const onConnect = () => {
+      setConnected(true);
+      if (missedWhileDown) refresh();
+      missedWhileDown = false;
+    };
+    const onDisconnect = () => {
+      setConnected(false);
+      missedWhileDown = true;
+    };
+    setConnected(live.connected);
+    live.on('records:changed', onRecords);
+    live.on('connect', onConnect);
+    live.on('disconnect', onDisconnect);
+    return () => {
+      window.clearTimeout(timer);
+      live.off('records:changed', onRecords);
+      live.off('connect', onConnect);
+      live.off('disconnect', onDisconnect);
+    };
+  }, [key, token]);
+
+  return connected;
 }
 
 /** Send a live-chat reply. Rejects when the socket is down so the caller can use REST. */

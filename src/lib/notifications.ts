@@ -131,6 +131,17 @@ export const NOTIFICATION_TEMPLATES = {
     audience: 'seller',
   }),
 
+  N04_OFFER_SENT_BUYER: (
+    _buyerName: string,
+    propertyTitle: string,
+    amountLabel: string,
+  ): NotificationTemplate => ({
+    title: 'New Price Offer',
+    body: `Builtglory has offered ${amountLabel} for "${propertyTitle}". Tap to view.`,
+    deepLink: 'B-13',
+    audience: 'buyer',
+  }),
+
   N05_DEAL_CONFIRMED_BUYER: (_buyerName: string, propertyTitle?: string): NotificationTemplate => ({
     title: 'Deal Confirmed',
     body: propertyTitle

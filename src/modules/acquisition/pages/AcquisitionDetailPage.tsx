@@ -27,7 +27,9 @@ import {
   updateAdminAcquisitionStage,
 } from '@/api/adminAcquisitions'
 import { formatAdminApiError, readAdminSession } from '@/api/admin'
-import { useAdminPolling, useFormEditingActive } from '@/hooks/useAdminPolling'
+import { mergeRefreshedRecord, useAdminPolling, useFormEditingActive } from '@/hooks/useAdminPolling'
+import { useRecordChanges } from '@/lib/realtime'
+import { CustomerRequestsPanel } from '@/components/admin/CustomerRequestsPanel'
 import { canTransitionAcquisition, requiredText } from '@/lib/pipelineWorkflow'
 import { getAdminSalesTeam, type SalesPerson } from '@/api/adminEnquiries'
 import { SentMessagesCard } from '@/components/admin/SentMessagesCard'
@@ -590,17 +592,30 @@ export function AcquisitionDetailPage() {
     const session = readAdminSession()
     if (!session?.accessToken) return
     const found = await getAdminAcquisition(session.accessToken, id)
-    setAcquisition((current) => {
-      if (!current) return found
-      if (current.stage === found.stage && current.lastActivityAt === found.lastActivityAt) return current
-      return found
-    })
+    setAcquisition((current) => mergeRefreshedRecord(current, found))
   }, [id, saving])
 
+  const [recordVersion, setRecordVersion] = useState(0)
+  const realtimeLive = useRecordChanges(
+    [
+      { type: 'acquisition', id },
+      { type: 'sell_request', id: acquisition?.sellRequestId },
+    ],
+    () => {
+      setRecordVersion((n) => n + 1)
+      void silentRefresh().catch(() => undefined)
+    },
+  )
+
+  const pollWhileOffline = useCallback(async () => {
+    await silentRefresh()
+    setRecordVersion((n) => n + 1)
+  }, [silentRefresh])
+
   useAdminPolling({
-    enabled: Boolean(id) && !loading && !notFound,
+    enabled: Boolean(id) && !loading && !notFound && !realtimeLive,
     pause: saving,
-    refresh: silentRefresh,
+    refresh: pollWhileOffline,
   })
 
   useEffect(() => {
@@ -1017,6 +1032,16 @@ export function AcquisitionDetailPage() {
               <Settings className="mx-auto size-12 text-muted-foreground" />
               <p className="mt-3 font-medium text-foreground">Stage details coming soon</p>
               <p className="mt-1 text-sm text-muted-foreground">{getStageLabel(acquisition.stage)}</p>
+            </div>
+          )}
+          {acquisition.sellRequestId && (
+            <div className="mt-6">
+              <CustomerRequestsPanel
+                entityType="sell_request"
+                entityId={acquisition.sellRequestId}
+                customerLabel="seller"
+                refreshKey={recordVersion}
+              />
             </div>
           )}
         </div>

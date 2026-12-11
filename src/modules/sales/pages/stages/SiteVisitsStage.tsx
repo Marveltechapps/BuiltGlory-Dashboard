@@ -165,8 +165,10 @@ function formatTime12(time: string) {
   return d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
 }
 
+/** Local calendar date, matching how `visitDateTime` reads the visit's date and time. */
 function todayIso() {
-  return new Date().toISOString().slice(0, 10)
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
 }
 
 function visitDateTime(date: string, time: string) {

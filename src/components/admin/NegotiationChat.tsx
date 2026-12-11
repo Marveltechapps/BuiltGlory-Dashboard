@@ -30,8 +30,11 @@ export interface NegotiationChatProps {
   negotiationStartedAt?: string
   onOfferAccepted?: (amount: number) => void
   onOfferDeclined?: () => void
-  onSendOffer?: (offer: NegotiationOffer) => void
+  /** Runs before the offer is logged; throw to abort (e.g. when the customer-facing record could not be updated). */
+  onSendOffer?: (offer: NegotiationOffer) => void | Promise<void>
   toast?: (msg: string) => void
+  /** Change it to reload the history, e.g. after the customer answered an offer from the app. */
+  refreshKey?: string | number
 }
 
 function formatTimeAgo(iso: string) {
@@ -50,6 +53,8 @@ function partyLabel(type: NegotiationOffer['offeredBy'], name: string) {
 
 const OFFER_SUMMARY_PREFIX = 'Negotiation offer'
 const ACCEPTED_SUMMARY_PREFIX = 'Negotiation accepted'
+/** Written by the backend when the buyer rejects one offer; the negotiation itself stays open. */
+const REJECTED_SUMMARY_PREFIX = 'Negotiation rejected:'
 const DECLINED_SUMMARY = 'Negotiation declined'
 
 function parseOfferLog(log: WorkflowLog): NegotiationOffer | null {
@@ -72,7 +77,15 @@ function parseOfferLog(log: WorkflowLog): NegotiationOffer | null {
 }
 
 function hydrateNegotiationState(logs: WorkflowLog[]) {
-  const offers = logs.map(parseOfferLog).filter((offer): offer is NegotiationOffer => Boolean(offer))
+  const rejectedIds = new Set(
+    logs
+      .filter((log) => log.summary.startsWith(REJECTED_SUMMARY_PREFIX))
+      .map((log) => log.summary.slice(REJECTED_SUMMARY_PREFIX.length).trim()),
+  )
+  const offers = logs
+    .map(parseOfferLog)
+    .filter((offer): offer is NegotiationOffer => Boolean(offer))
+    .map((offer) => (rejectedIds.has(offer.id) ? { ...offer, status: 'declined' as const } : offer))
   const acceptedLog = logs.find((log) => log.summary.startsWith(ACCEPTED_SUMMARY_PREFIX))
   const declined = logs.some((log) => log.summary === DECLINED_SUMMARY)
   if (!acceptedLog) return { offers, agreedAmount: null as number | null, agreedAt: null as string | null, declined }
@@ -105,6 +118,7 @@ export function NegotiationChat({
   onOfferDeclined,
   onSendOffer,
   toast,
+  refreshKey,
 }: NegotiationChatProps) {
   const party = otherPartyType === 'seller' ? 'seller' : 'buyer'
 
@@ -116,6 +130,12 @@ export function NegotiationChat({
   const [declined, setDeclined] = useState(false)
   const [acceptWarning, setAcceptWarning] = useState<number | null>(null)
   const [saving, setSaving] = useState(false)
+  const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
+
+  const notify = (kind: 'success' | 'error', text: string) => {
+    setNotice({ kind, text })
+    toast?.(text)
+  }
 
   useEffect(() => {
     const session = readAdminSession()
@@ -142,7 +162,7 @@ export function NegotiationChat({
     return () => {
       cancelled = true
     }
-  }, [entityId, entityType, toast])
+  }, [entityId, entityType, toast, refreshKey])
 
   const persistNegotiationLog = async (summary: string, body: string, outcome?: string | null) => {
     const session = readAdminSession()
@@ -199,8 +219,12 @@ export function NegotiationChat({
 
   const sendOffer = async () => {
     if (agreedAmount || declined || saving) return
-    const num = Number(amount.replace(/,/g, ''))
-    if (!Number.isFinite(num) || num <= 0) return
+    const raw = amount.trim()
+    const num = raw ? Number(raw.replace(/,/g, '')) : prefillAmount
+    if (!Number.isFinite(num) || num <= 0) {
+      notify('error', 'Enter a valid offer amount greater than ₹0.')
+      return
+    }
     const offerType: NegotiationOffer['offerType'] =
       offers.length === 0 ? 'initial' : 'counter'
     const offer: NegotiationOffer = {
@@ -213,7 +237,9 @@ export function NegotiationChat({
       status: 'pending',
     }
     setSaving(true)
+    setNotice(null)
     try {
+      await onSendOffer?.(offer)
       await persistNegotiationLog(
         `${OFFER_SUMMARY_PREFIX}: ${formatPrice(num)}`,
         JSON.stringify(offer),
@@ -228,10 +254,9 @@ export function NegotiationChat({
       )
       setAmount('')
       setMessage('')
-      onSendOffer?.(offer)
-      toast?.(`Offer sent to ${otherPartyName}`)
+      notify('success', `Offer of ${formatPrice(num)} sent to ${otherPartyName}`)
     } catch (error) {
-      toast?.(error instanceof Error ? error.message : 'Could not save offer')
+      notify('error', error instanceof Error ? error.message : 'Could not save offer')
     } finally {
       setSaving(false)
     }
@@ -316,7 +341,12 @@ export function NegotiationChat({
   }
 
   const quickPct = (pct: number) => {
-    setAmount(String(Math.round(currentPrice * (1 - pct / 100))))
+    const base = currentPrice > 0 ? currentPrice : (lastOffer?.amount ?? 0)
+    if (base <= 0) {
+      notify('error', 'No asking price set for this property. Enter the offer amount manually.')
+      return
+    }
+    setAmount(String(Math.round(base * (1 - pct / 100))))
   }
 
   const screenLabel =
@@ -333,7 +363,11 @@ export function NegotiationChat({
         <p className="text-xs text-muted-foreground">📱 App screen: {screenLabel}</p>
         <p className="text-sm">
           Current asking price:{' '}
-          <span className="font-semibold text-primary">{formatPrice(currentPrice)}</span>
+          {currentPrice > 0 ? (
+            <span className="font-semibold text-primary">{formatPrice(currentPrice)}</span>
+          ) : (
+            <span className="font-semibold text-amber-700">Not set on property</span>
+          )}
         </p>
         <Badge
           className={cn(
@@ -531,7 +565,7 @@ export function NegotiationChat({
                 type="number"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
-                placeholder={String(prefillAmount)}
+                placeholder={prefillAmount > 0 ? String(prefillAmount) : 'Offer amount (₹)'}
                 className="h-9 w-full rounded-md border border-border bg-input px-3 text-sm"
               />
               <div className="flex gap-2">
@@ -558,6 +592,16 @@ export function NegotiationChat({
               <Button type="button" className="w-full" disabled={saving} onClick={() => void sendOffer()}>
                 {saving ? 'Saving…' : 'Send Offer'}
               </Button>
+              {notice && (
+                <p
+                  className={cn(
+                    'text-xs',
+                    notice.kind === 'error' ? 'text-red-600' : 'text-green-700',
+                  )}
+                >
+                  {notice.text}
+                </p>
+              )}
             </div>
 
             <Button

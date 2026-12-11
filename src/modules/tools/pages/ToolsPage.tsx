@@ -3237,8 +3237,8 @@ export function ToolsPage() {
     const payload = {
       slug: 'terms-of-service',
       section: 'legal' as const,
-      title: 'Builtglory Marketplace Agreement',
-      excerpt: 'Terms of Service',
+      title: 'Terms of Use',
+      excerpt: 'User agreement for buying and selling property on BuiltGlory',
       body: termsContent.trim(),
       category: 'terms',
       status: 'published' as const,

@@ -32,7 +32,10 @@ import {
   updateAdminSalesDealTokenPayment,
 } from '@/api/adminSales'
 import { formatAdminApiError, readAdminSession } from '@/api/admin'
-import { useAdminPolling, useFormEditingActive } from '@/hooks/useAdminPolling'
+import { mergeRefreshedRecord, useAdminPolling, useFormEditingActive } from '@/hooks/useAdminPolling'
+import { useRecordChanges } from '@/lib/realtime'
+import { CustomerRequestsPanel } from '@/components/admin/CustomerRequestsPanel'
+import { EarlyTokenPaymentNotice } from '../components/EarlyTokenPaymentNotice'
 import { canTransitionSales, requiredText, SALES_TRANSITIONS } from '@/lib/pipelineWorkflow'
 import { getAdminSalesTeam, type SalesPerson } from '@/api/adminEnquiries'
 import { SentMessagesCard } from '@/components/admin/SentMessagesCard'
@@ -78,6 +81,8 @@ const STAGE_ROUTE_MAP: Record<SalesStage, string> = {
   lost: '/admin/sales/lost',
   re_engagement: '/admin/sales/reengagement',
 }
+
+const PRE_TOKEN_STAGES: SalesStage[] = ['active_leads', 'site_visits', 'negotiation', 'lost', 're_engagement']
 
 const LOST_REASONS = [
   'Price too high',
@@ -671,17 +676,24 @@ export function SalesDealDetailPage() {
     const session = readAdminSession()
     if (!session?.accessToken) return
     const found = await getAdminSalesDeal(session.accessToken, id)
-    setDeal((current) => {
-      if (!current) return found
-      if (current.stage === found.stage && current.lastActivityAt === found.lastActivityAt) return current
-      return found
-    })
+    setDeal((current) => mergeRefreshedRecord(current, found))
   }, [id, saving])
 
+  const [recordVersion, setRecordVersion] = useState(0)
+  const realtimeLive = useRecordChanges([{ type: 'sales_deal', id }], () => {
+    setRecordVersion((n) => n + 1)
+    void silentRefresh().catch(() => undefined)
+  })
+
+  const pollWhileOffline = useCallback(async () => {
+    await silentRefresh()
+    setRecordVersion((n) => n + 1)
+  }, [silentRefresh])
+
   useAdminPolling({
-    enabled: Boolean(id) && !loading && !notFound,
+    enabled: Boolean(id) && !loading && !notFound && !realtimeLive,
     pause: saving,
-    refresh: silentRefresh,
+    refresh: pollWhileOffline,
   })
 
   useEffect(() => {
@@ -1034,6 +1046,9 @@ export function SalesDealDetailPage() {
 
       <div className="mt-6 flex flex-col items-start gap-6 lg:flex-row">
         <div className="min-w-0 flex-1">
+          {PRE_TOKEN_STAGES.includes(deal.stage) && !deal.tokenPaid && (
+            <EarlyTokenPaymentNotice dealId={deal.id} refreshKey={recordVersion} />
+          )}
           {deal.stage === 'active_leads' ? (
             <ActiveLeadsStage
               deal={deal}
@@ -1047,11 +1062,13 @@ export function SalesDealDetailPage() {
           ) : deal.stage === 'negotiation' ? (
             <SalesNegotiationStage
               deal={deal}
+              refreshKey={recordVersion}
               onStageChange={(newStage, patch) => updateDeal({ stage: newStage, ...patch })}
             />
           ) : deal.stage === 'token_payment' ? (
             <TokenPaymentStage
               deal={deal}
+              refreshKey={recordVersion}
               onStageChange={(newStage, patch) => updateDeal({ stage: newStage, ...patch })}
             />
           ) : deal.stage === 'full_payment' ? (
@@ -1094,6 +1111,16 @@ export function SalesDealDetailPage() {
               <Settings className="mx-auto size-12 text-muted-foreground" />
               <p className="mt-3 font-medium text-foreground">Stage details coming soon</p>
               <p className="mt-1 text-sm text-muted-foreground">{getSalesStageLabel(deal.stage)}</p>
+            </div>
+          )}
+          {deal.buyerUserId && (
+            <div className="mt-6">
+              <CustomerRequestsPanel
+                entityType="sales_deal"
+                entityId={deal.id}
+                customerLabel="buyer"
+                refreshKey={recordVersion}
+              />
             </div>
           )}
         </div>

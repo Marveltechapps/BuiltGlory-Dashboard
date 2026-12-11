@@ -1,11 +1,17 @@
 import { expect, test, type Page } from '@playwright/test';
 import { ensureE2EAdmins } from './helpers/api';
 import { listedProperty, newCustomer, samplePdf, samplePng, submitBuyEnquiry, verifiedKyc, type Customer } from './helpers/customer';
-import { closeDb, count, findById, oid } from './helpers/db';
-import { LIMITED_EMAIL, LIMITED_PASSWORD } from './helpers/env';
+import { closeDb, count, findById, findOne, insertOne, oid } from './helpers/db';
+import { API_URL, LIMITED_EMAIL, LIMITED_PASSWORD } from './helpers/env';
 import { loginViaUi } from './helpers/ui';
 
-const today = () => new Date().toISOString().slice(0, 10);
+const IST_OFFSET_MS = 330 * 60_000;
+/** Visit dates and times are IST on the backend (`utils/visitTime.js`); the browser below runs in IST too. */
+const istParts = (at: Date) => {
+  const iso = new Date(at.getTime() + IST_OFFSET_MS).toISOString();
+  return { date: iso.slice(0, 10), time: iso.slice(11, 16) };
+};
+const today = () => istParts(new Date()).date;
 const LISTED = 9_000_000;
 const AGREED = 8_800_000;
 const TOKEN = AGREED * 0.01;
@@ -66,11 +72,13 @@ const cardFileInput = (page: Page, buttonName: string) =>
     .locator('input[type="file"]');
 
 test.describe.serial('Buy → Sales pipeline (dashboard UI)', () => {
+  test.use({ timezoneId: 'Asia/Kolkata' });
   let adminToken = '';
   let buyer: Customer;
   let propertyId = '';
   let enquiryId = '';
   let dealId = '';
+  let visitAt = new Date(0);
 
   test.beforeAll(async () => {
     adminToken = (await ensureE2EAdmins()).accessToken;
@@ -119,14 +127,35 @@ test.describe.serial('Buy → Sales pipeline (dashboard UI)', () => {
     await page.getByRole('button', { name: '📅 Schedule Site Visit' }).click();
     const confirm = page.getByRole('button', { name: 'Confirm Visit' });
     await expect(confirm).toBeDisabled();
-    await page.locator('input[type="date"]').first().fill(today());
-    // Already past, so Site Visits can mark it completed right away.
-    await page.locator('input[type="time"]').first().fill('00:05');
+    // The backend only books future visits; take the next whole minute at least 2 minutes ahead.
+    visitAt = new Date(Math.ceil((Date.now() + 2 * 60_000) / 60_000) * 60_000);
+    const slot = istParts(visitAt);
+    await page.locator('input[type="date"]').first().fill(slot.date);
+    await page.locator('input[type="time"]').first().fill(slot.time);
     await confirm.click();
     await expectStage(page, dealId, 'site_visits', 'Site Visits');
+    const visit = await findOne('visits', { buyerId: oid(buyer.userId), propertyId: oid(propertyId) });
+    const [hour, minute] = slot.time.split(':').map(Number);
+    expect(visit.visitTime).toBe(`${hour % 12 || 12}:${String(minute).padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'}`);
+    expect(new Date(visit.visitDate).toISOString().slice(0, 10)).toBe(slot.date);
+    // Not yet due, so the dashboard offers no completion.
+    await expect(page.getByRole('button', { name: 'Mark Completed' })).toHaveCount(0);
+  });
+
+  test('a past visit time is rejected by the backend', async () => {
+    const past = istParts(new Date(Date.now() - 60 * 60_000));
+    const res = await fetch(`${API_URL}/api/v1/admin/visits`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ buyerId: buyer.userId, propertyId, visitType: 'physical', visitDate: past.date, visitTime: past.time }),
+    });
+    expect(res.status).toBe(422);
+    expect(await res.text()).toMatch(/must be in the future/);
   });
 
   test('site_visits → negotiation after the visit and feedback', async ({ page }) => {
+    // Only the browser clock moves past the booked slot; completion needs feedback, which the backend still enforces.
+    await page.clock.install({ time: new Date(visitAt.getTime() + 5 * 60_000) });
     await page.goto(`/admin/sales/${dealId}`);
     await expect(page.getByText('Complete visit and save feedback first')).toBeVisible();
     // The visit confirmed on Active Leads carries over; it is not re-entered here.
@@ -301,6 +330,50 @@ test.describe.serial('Buy → Sales pipeline (dashboard UI)', () => {
     expect(deal.stageHistory.map((h: { to: string }) => h.to)).toEqual(['lost', 're_engagement', 'active_leads']);
     expect(String((await findById('buyEnquiries', lostEnquiryId)).dealId)).toBe(id);
     expect(await count('salesDeals', { sourceEnquiryId: oid(lostEnquiryId) })).toBe(1);
+  });
+
+  test('a token payment submitted during negotiation can only be rejected and leaves the deal alone', async ({ page }) => {
+    const strayProperty = await listedProperty(adminToken, `E2E Stray Token Villa ${Date.now()}`, LISTED);
+    const strayEnquiry = await submitBuyEnquiry(buyer, strayProperty);
+    const id = await moveToSalesPipeline(page, String(strayEnquiry._id || strayEnquiry.id));
+    await quickMove(page, id, 'Site Visits');
+    await expectStage(page, id, 'site_visits', 'Site Visits');
+    await quickMove(page, id, 'Negotiation');
+    await expectStage(page, id, 'negotiation', 'Negotiation');
+
+    const now = new Date();
+    const reference = `PAY-E2E-STRAY-${Date.now()}`;
+    const paymentId = await insertOne('payments', {
+      referenceId: reference, userId: oid(buyer.userId), dealId: oid(id), propertyId: oid(strayProperty),
+      type: 'token', amount: 250000, currency: 'INR', method: 'bank', gateway: 'escrow', status: 'pending',
+      isDeleted: false, createdAt: now, updatedAt: now,
+    });
+
+    await page.goto(`/admin/sales/${id}`);
+    await expect(page.getByText('Token payment submitted before Token Payment')).toBeVisible();
+    await expect(page.getByText(new RegExp(reference))).toBeVisible();
+
+    const verify = await fetch(`${API_URL}/api/v1/admin/payments/${paymentId}/verify`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ decision: 'paid', notes: 'UTR matched' }),
+    });
+    expect(verify.status).toBe(422);
+    expect((await findById('payments', paymentId)).status).toBe('pending');
+
+    await page.getByRole('button', { name: 'Reject payment' }).click();
+    await page.getByRole('button', { name: 'Confirm rejection' }).click();
+    await expect(page.getByText('Enter a rejection reason. The buyer sees it.')).toBeVisible();
+    await page.getByPlaceholder('Reason shown to the buyer *').fill('Paid before the deal was agreed');
+    await page.getByRole('button', { name: 'Confirm rejection' }).click();
+    await expect(page.getByText('Token payment submitted before Token Payment')).toHaveCount(0);
+
+    const payment = await findById('payments', paymentId);
+    expect(payment).toEqual(expect.objectContaining({ status: 'rejected', amount: 250000, rejectionReason: 'Paid before the deal was agreed' }));
+    const deal = await findById('salesDeals', id);
+    expect(deal.stage).toBe('negotiation');
+    expect(deal.financials?.tokenPaid ?? false).toBe(false);
+    expect((await findById('properties', strayProperty)).status).toBe('available');
   });
 });
 

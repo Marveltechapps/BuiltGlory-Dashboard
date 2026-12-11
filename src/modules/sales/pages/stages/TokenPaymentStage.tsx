@@ -24,6 +24,8 @@ import { downloadTextReceipt } from '@/lib/receipts'
 
 export interface TokenPaymentStageProps {
   deal: SalesDeal
+  /** Bumped when the server reports a change to this deal or its payments. */
+  refreshKey?: number
   onStageChange: (stage: SalesStage, patch?: Partial<SalesDeal>) => void
 }
 
@@ -153,7 +155,7 @@ function tokenPaymentFromRecord(record: unknown): TokenPayment | null {
   }
 }
 
-export function TokenPaymentStage({ deal, onStageChange }: TokenPaymentStageProps) {
+export function TokenPaymentStage({ deal, refreshKey = 0, onStageChange }: TokenPaymentStageProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const listed = deal.propertyPrice
@@ -259,22 +261,17 @@ export function TokenPaymentStage({ deal, onStageChange }: TokenPaymentStageProp
       return
     }
     let cancelled = false
-    const loadBuyerPayments = () => {
-      void listAdminPayments(session.accessToken, { dealId: deal.id, type: 'token', limit: 20, sort: 'newest' })
-        .then((result) => {
-          if (!cancelled) setBuyerPayments(result.data)
-        })
-        .catch(() => {
-          if (!cancelled) setBuyerPayments([])
-        })
-    }
-    loadBuyerPayments()
-    const timer = window.setInterval(loadBuyerPayments, 10000)
+    void listAdminPayments(session.accessToken, { dealId: deal.id, type: 'token', limit: 20, sort: 'newest' })
+      .then((result) => {
+        if (!cancelled) setBuyerPayments(result.data)
+      })
+      .catch(() => {
+        if (!cancelled) setBuyerPayments([])
+      })
     return () => {
       cancelled = true
-      window.clearInterval(timer)
     }
-  }, [deal.id])
+  }, [deal.id, deal.lastActivityAt, refreshKey])
 
   useEffect(() => {
     const session = readAdminSession()
